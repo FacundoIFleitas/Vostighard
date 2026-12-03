@@ -5,14 +5,14 @@ from mutagen import File as MutagenFile
 
 from core.scanner import escanear, EXTENSIONES
 
-PATRON_ANIO = re.compile(r"^\[(\d{4})[^\]]*\]\s*(.*)$")
+PATRON_ANIO = re.compile(r"^(?:[\[\(](\d{4})[^\]\)]*[\]\)]|(\d{4})\s+-)\s*(.*)$")
 
 
 def separar_anio(nombre):
-    """'[1995] Herzeleid' -> (1995, 'Herzeleid'). Sin año -> (None, nombre)."""
+    """'[1995] X', '(1995) X' o '1995 - X' -> (1995, 'X'). Sin año -> (None, nombre)."""
     m = PATRON_ANIO.match(nombre)
     if m:
-        return int(m.group(1)), (m.group(2) or nombre)
+        return int(m.group(1) or m.group(2)), (m.group(3) or nombre)
     return None, nombre
 
 
@@ -37,7 +37,7 @@ def importar(con, raiz):
     """Escanea la raíz y guarda artistas, álbumes y temas. Se puede repetir sin duplicar."""
     cantidad = 0
     for a in escanear(raiz):
-        ruta_artista = str(Path(a["ruta"]).parent)
+        ruta_artista = a["ruta_artista"]
         con.execute(
             "INSERT OR IGNORE INTO artists (nombre, ruta) VALUES (?, ?)",
             (a["artista"], ruta_artista),

@@ -1,62 +1,43 @@
 import os
-import re
 from pathlib import Path
 
 EXTENSIONES = {".flac", ".mp3", ".ogg", ".opus", ".m4a", ".wav", ".ape", ".wv"}
 
-# "CD1", "CD 2", "CD-1", "Disc 1", "Disco_2"...
-PATRON_DISCO = re.compile(r"^(cd|disc|disco|disk)[\s_-]*\d+$", re.IGNORECASE)
-# Carpetas de álbum: "[1995] Herzeleid"
-PATRON_ANIO = re.compile(r"^\[\d{4}")
-
-
-def carpeta_album(carpeta, raiz):
-    """Dada una carpeta con audio, devuelve la carpeta del álbum al que pertenece."""
-    partes = carpeta.relative_to(raiz).parts
-    # 1) La carpeta "[año] ..." más cercana hacia arriba es el álbum
-    for n in range(len(partes), 0, -1):
-        if PATRON_ANIO.match(partes[n - 1]):
-            return raiz.joinpath(*partes[:n])
-    # 2) Carpetas tipo CD1/CD-2: el álbum es la carpeta padre
-    if partes and PATRON_DISCO.match(carpeta.name):
-        return carpeta.parent
-    return carpeta
-
 
 def escanear(raiz):
-    """Devuelve una lista de álbumes encontrados bajo la carpeta raíz.
+    """Devuelve los álbumes encontrados bajo la carpeta raíz.
 
-    Álbum   = carpeta "[año] ..." (o la que tiene el audio si no hay ninguna).
-    Artista = carpeta padre del álbum.
-    Géneros = carpetas por encima del artista.
+    Artista = carpeta de primer nivel.
+    Álbum   = carpeta hija directa del artista; todo el audio que tenga
+              adentro (a cualquier profundidad) pertenece a ese álbum.
+    Audio suelto en la carpeta del artista = álbum "(sueltos)".
     """
     raiz = Path(raiz)
     albumes = {}  # ruta del álbum -> datos
 
     for ruta, subcarpetas, archivos in os.walk(raiz):
-        subcarpetas.sort()
-        temas = sorted(a for a in archivos if Path(a).suffix.lower() in EXTENSIONES)
+        subcarpetas[:] = sorted(d for d in subcarpetas if not d.startswith("."))
+        temas = [a for a in archivos if Path(a).suffix.lower() in EXTENSIONES]
         if not temas:
             continue
 
-        carpeta = carpeta_album(Path(ruta), raiz)
-        partes = carpeta.relative_to(raiz).parts
+        partes = Path(ruta).relative_to(raiz).parts
         if not partes:
-            continue  # audio suelto en la raíz: lo ignoramos por ahora
+            continue  # audio suelto en la raíz: se ignora
 
-        if len(partes) >= 2:
-            artista = partes[-2]
-            generos = list(partes[:-2])
+        artista = partes[0]
+        ruta_artista = raiz / artista
+        if len(partes) == 1:
+            carpeta_album, nombre_album = ruta_artista, "(sueltos)"
         else:
-            artista = "(sin artista)"
-            generos = []
+            carpeta_album, nombre_album = ruta_artista / partes[1], partes[1]
 
-        clave = str(carpeta)
+        clave = str(carpeta_album)
         if clave not in albumes:
             albumes[clave] = {
-                "generos": generos,
                 "artista": artista,
-                "album": partes[-1],
+                "ruta_artista": str(ruta_artista),
+                "album": nombre_album,
                 "ruta": clave,
                 "temas": 0,
                 "discos": [],
