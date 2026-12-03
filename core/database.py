@@ -38,6 +38,14 @@ CREATE TABLE IF NOT EXISTS collection_items (
     item_id       INTEGER NOT NULL,
     PRIMARY KEY (collection_id, tipo, item_id)
 );
+    
+    CREATE TABLE IF NOT EXISTS track_weights (
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    track_id      INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+    weight        REAL NOT NULL,
+    PRIMARY KEY (collection_id, track_id)
+);
+    
 """
 
 
