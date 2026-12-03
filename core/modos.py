@@ -1,7 +1,7 @@
 import random
 
 DECAY = 0.5        # el peso se multiplica por esto cuando suena el tema
-MIN_WEIGHT = 0.02  # piso: un tema nunca llega a 0
+PISO = 0.2         # probabilidad mínima = PISO * (1 / cantidad de temas)
 RECOVERY = 1.05    # los demás recuperan peso de a poco (1.0 = sin recuperación)
 
 
@@ -50,9 +50,19 @@ class AleatorioDecaimiento(Modo):
         pesos = [self.pesos[t["id"]] for t in self.temas]
         return random.choices(self.temas, weights=pesos, k=1)[0]
 
+    def _peso_minimo(self):
+        # Peso mínimo para que, con todos los demás en 1.0,
+        # la probabilidad del tema sea PISO * (1/n).
+        n = len(self.temas)
+        if n <= 1:
+            return 1.0
+        objetivo = PISO / n
+        return objetivo * (n - 1) / (1 - objetivo)
+
     def registrar(self, tema):
         tid = tema["id"]
-        self.pesos[tid] = max(self.pesos[tid] * DECAY, MIN_WEIGHT)
+        minimo = self._peso_minimo()
+        self.pesos[tid] = max(self.pesos[tid] * DECAY, minimo)
         for otro in self.pesos:
             if otro != tid:
                 self.pesos[otro] = min(self.pesos[otro] * RECOVERY, 1.0)

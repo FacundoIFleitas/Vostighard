@@ -18,3 +18,10 @@ for _ in range(10000):
     modo.registrar(t)
     conteo[t["id"]] += 1
 print("Reparto en 10000 reproducciones:", conteo)
+
+modo = AleatorioDecaimiento(temas)
+tema = temas[0]
+for _ in range(30):
+    modo.registrar(tema)
+print("Tras 30 reproducciones forzadas, el Tema 1 tiene",
+      f'{modo.probabilidades()[1]:.2%}')
