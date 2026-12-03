@@ -27,6 +27,17 @@ CREATE TABLE IF NOT EXISTS tracks (
     duracion REAL,
     disco    INTEGER NOT NULL DEFAULT 1
 );
+    CREATE TABLE IF NOT EXISTS collections (
+    id     INTEGER PRIMARY KEY,
+    nombre TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS collection_items (
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    tipo          TEXT NOT NULL CHECK (tipo IN ('artist', 'album', 'track')),
+    item_id       INTEGER NOT NULL,
+    PRIMARY KEY (collection_id, tipo, item_id)
+);
 """
 
 
