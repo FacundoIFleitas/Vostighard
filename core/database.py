@@ -1,0 +1,38 @@
+import sqlite3
+from pathlib import Path
+
+# La base queda en la raíz del proyecto. Git la ignora (*.db en .gitignore).
+DB_PATH = Path(__file__).resolve().parent.parent / "vostighard.db"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS artists (
+    id     INTEGER PRIMARY KEY,
+    nombre TEXT NOT NULL,
+    ruta   TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS albums (
+    id        INTEGER PRIMARY KEY,
+    artist_id INTEGER NOT NULL REFERENCES artists(id),
+    titulo    TEXT NOT NULL,
+    anio      INTEGER,
+    ruta      TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS tracks (
+    id       INTEGER PRIMARY KEY,
+    album_id INTEGER NOT NULL REFERENCES albums(id),
+    titulo   TEXT NOT NULL,
+    ruta     TEXT NOT NULL UNIQUE,
+    duracion REAL,
+    disco    INTEGER NOT NULL DEFAULT 1
+);
+"""
+
+
+def conectar(path=DB_PATH):
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.executescript(SCHEMA)
+    return con
