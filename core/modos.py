@@ -1,0 +1,65 @@
+import random
+
+DECAY = 0.5        # el peso se multiplica por esto cuando suena el tema
+MIN_WEIGHT = 0.02  # piso: un tema nunca llega a 0
+RECOVERY = 1.05    # los demás recuperan peso de a poco (1.0 = sin recuperación)
+
+
+class Modo:
+    """Base de todos los modos. Recibe la lista de temas y decide cuál suena."""
+
+    def __init__(self, temas):
+        self.temas = list(temas)
+
+    def siguiente(self):
+        raise NotImplementedError
+
+    def registrar(self, tema):
+        """Se llama cuando un tema se reprodujo. Los modos simples no hacen nada."""
+
+
+class Secuencial(Modo):
+    def __init__(self, temas):
+        super().__init__(temas)
+        self.i = 0
+
+    def siguiente(self):
+        tema = self.temas[self.i % len(self.temas)]
+        self.i += 1
+        return tema
+
+
+class AleatorioPuro(Modo):
+    def siguiente(self):
+        return random.choice(self.temas)
+
+
+class AleatorioDecaimiento(Modo):
+    def __init__(self, temas, pesos=None):
+        super().__init__(temas)
+        # pesos: dict {id_del_tema: peso}. Si no se pasa, todos arrancan en 1.0
+        self.pesos = {t["id"]: 1.0 for t in self.temas}
+        if pesos:
+            self.pesos.update({k: v for k, v in pesos.items() if k in self.pesos})
+
+    def probabilidades(self):
+        total = sum(self.pesos.values())
+        return {tid: p / total for tid, p in self.pesos.items()}
+
+    def siguiente(self):
+        pesos = [self.pesos[t["id"]] for t in self.temas]
+        return random.choices(self.temas, weights=pesos, k=1)[0]
+
+    def registrar(self, tema):
+        tid = tema["id"]
+        self.pesos[tid] = max(self.pesos[tid] * DECAY, MIN_WEIGHT)
+        for otro in self.pesos:
+            if otro != tid:
+                self.pesos[otro] = min(self.pesos[otro] * RECOVERY, 1.0)
+
+
+MODOS = {
+    "secuencial": Secuencial,
+    "aleatorio": AleatorioPuro,
+    "decaimiento": AleatorioDecaimiento,
+}
