@@ -2,7 +2,7 @@ import time
 import mpv
 
 player = mpv.MPV()
-player.play("/mnt/general/Musica/PorSuiGieco/[1976] PorSuiGieco/09 - Todos Los Caballos Blancos.flac")
+player.play("/mnt/general/Musica/Serú Girán/[1978] Serú Girán/07- Voy a Mil.flac")
 
 time.sleep(3)  # esperamos a que arranque
 print("Formato del archivo:", player.audio_params)
