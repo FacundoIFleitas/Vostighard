@@ -61,3 +61,53 @@ def temas(con, coleccion_id):
         """,
         (coleccion_id, coleccion_id, coleccion_id),
     ).fetchall()
+
+def buscar_albumes(con, texto):
+    return con.execute(
+        "SELECT al.id, ar.nombre AS artista, al.anio, al.titulo "
+        "FROM albums al JOIN artists ar ON ar.id = al.artist_id "
+        "WHERE al.titulo LIKE ? ORDER BY ar.nombre, al.anio",
+        (f"%{texto}%",),
+    ).fetchall()
+
+
+def id_por_nombre(con, nombre):
+    fila = con.execute(
+        "SELECT id FROM collections WHERE nombre = ?", (nombre,)
+    ).fetchone()
+    return fila["id"] if fila else None
+
+
+def borrar(con, coleccion_id):
+    con.execute("DELETE FROM collections WHERE id = ?", (coleccion_id,))
+    con.commit()
+
+
+def renombrar(con, coleccion_id, nuevo):
+    con.execute("UPDATE collections SET nombre = ? WHERE id = ?", (nuevo, coleccion_id))
+    con.commit()
+
+
+def contenido(con, coleccion_id):
+    """Qué hay en la colección: artistas y álbumes (y temas sueltos)."""
+    filas = []
+    for r in con.execute(
+        "SELECT a.nombre FROM collection_items i JOIN artists a ON a.id = i.item_id "
+        "WHERE i.collection_id = ? AND i.tipo = 'artist' ORDER BY a.nombre",
+        (coleccion_id,),
+    ):
+        filas.append(("artista", r["nombre"]))
+    for r in con.execute(
+        "SELECT ar.nombre || ' - ' || al.titulo AS n FROM collection_items i "
+        "JOIN albums al ON al.id = i.item_id JOIN artists ar ON ar.id = al.artist_id "
+        "WHERE i.collection_id = ? AND i.tipo = 'album' ORDER BY n",
+        (coleccion_id,),
+    ):
+        filas.append(("álbum", r["n"]))
+    for r in con.execute(
+        "SELECT t.titulo FROM collection_items i JOIN tracks t ON t.id = i.item_id "
+        "WHERE i.collection_id = ? AND i.tipo = 'track' ORDER BY t.titulo",
+        (coleccion_id,),
+    ):
+        filas.append(("tema", r["titulo"]))
+    return filas
