@@ -15,7 +15,10 @@ class Modo:
         raise NotImplementedError
 
     def registrar(self, tema):
-        """Se llama cuando un tema se reprodujo. Los modos simples no hacen nada."""
+        """Se llama cuando un tema se escuchó. Los modos simples no hacen nada."""
+
+    def fijar(self, tema):
+        """Avisa que 'tema' está sonando (para que 'secuencial' siga desde ahí)."""
 
 
 class Secuencial(Modo):
@@ -27,6 +30,12 @@ class Secuencial(Modo):
         tema = self.temas[self.i % len(self.temas)]
         self.i += 1
         return tema
+
+    def fijar(self, tema):
+        for n, t in enumerate(self.temas):
+            if t["id"] == tema["id"]:
+                self.i = n + 1
+                return
 
 
 class AleatorioPuro(Modo):

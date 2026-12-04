@@ -2,17 +2,19 @@ import sqlite3
 import sys
 
 
-from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal, QSettings
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout,
                                QHeaderView, QInputDialog, QLabel, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                QPushButton, QSplitter, QStackedWidget,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QTreeWidget, QTreeWidgetItem)
+                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QTreeWidget, QTreeWidgetItem,
+                               QComboBox, QSlider, QStyle)
 
 from core import colecciones as col
 from core.database import conectar
 from core.portadas import imagen_album, imagen_artista
+from player.motor import Motor
 
 TAM = 180
 FONDO = "#16161A"
@@ -38,6 +40,19 @@ QTreeWidget {{ background: transparent; color: #E6E1D8; border: none; outline: n
 QTreeWidget::item {{ padding: 4px; }}
 QTreeWidget::item:hover {{ background: #26262D; }}
 QTreeWidget::item:selected {{ background: #3A2A1A; color: {NARANJA}; }}
+QWidget#barra {{ background: #1C1C21; border-top: 1px solid #2A2A30; }}
+QLabel#np_titulo {{ font-size: 14px; font-weight: bold; }}
+QLabel#np_sub, QLabel#tiempo {{ color: #8F8A80; }}
+QPushButton#ctl {{ background: transparent; font-size: 15px; padding: 6px 10px; }}
+QPushButton#play {{ background: {NARANJA}; color: #16161A; font-size: 15px; border-radius: 18px;
+                   min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px; padding: 0; }}
+QPushButton#play:hover {{ background: #E8963F; color: #16161A; }}
+QSlider::groove:horizontal {{ height: 4px; background: #333; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ background: {NARANJA}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ background: #E6E1D8; width: 12px; margin: -4px 0; border-radius: 6px; }}
+QComboBox {{ background: #26262D; color: #E6E1D8; border: none; padding: 6px 10px; border-radius: 4px; }}
+QComboBox QAbstractItemView {{ background: #1C1C21; color: #E6E1D8;
+                              selection-background-color: #3A2A1A; selection-color: {NARANJA}; }}
 QMenu {{ background: #1C1C21; color: #E6E1D8; border: 1px solid #333; }}
 QMenu::item:selected {{ background: #3A2A1A; color: {NARANJA}; }}
 """
@@ -123,6 +138,33 @@ def _resolver_artista(fila):
 def _resolver_album(fila):
     return imagen_album(fila["ruta"])
 
+class Deslizador(QSlider):
+    """Slider que salta al punto donde se hace clic y se puede arrastrar."""
+
+    soltado = Signal(int)
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.arrastrando = False
+
+    def _valor(self, e):
+        return QStyle.sliderValueFromPosition(
+            self.minimum(), self.maximum(), int(e.position().x()), self.width())
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.arrastrando = True
+            self.setValue(self._valor(e))
+            e.accept()
+
+    def mouseMoveEvent(self, e):
+        if self.arrastrando:
+            self.setValue(self._valor(e))
+
+    def mouseReleaseEvent(self, e):
+        if self.arrastrando:
+            self.arrastrando = False
+            self.soltado.emit(self.value())
 
 # ---------- ventana ----------
 
@@ -186,6 +228,7 @@ class Ventana(QMainWindow):
         self.tabla.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tabla.cellClicked.connect(
             lambda f, c: QTimer.singleShot(0, lambda: self._clic_tabla(f, c)))
+        self.tabla.cellDoubleClicked.connect(self._doble_tabla)
         cab = self.tabla.horizontalHeader()
         cab.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         cab.setSectionResizeMode(1, QHeaderView.Stretch)
@@ -210,6 +253,8 @@ class Ventana(QMainWindow):
         cab_arbol.setSectionResizeMode(2, QHeaderView.Stretch)
         cab_arbol.setSectionResizeMode(3, QHeaderView.ResizeToContents)
         p3 = self._pagina(self.titulo_coleccion, None, self.arbol)
+        self.arbol.setExpandsOnDoubleClick(False)
+        self.arbol.itemDoubleClicked.connect(self._doble_arbol)
 
         self.pila = QStackedWidget()
         for p in (p0, p1, p2, p3):
@@ -219,7 +264,13 @@ class Ventana(QMainWindow):
         split.addWidget(izq)
         split.addWidget(self.pila)
         split.setStretchFactor(1, 1)
-        self.setCentralWidget(split)
+        central = QWidget()
+        v = QVBoxLayout(central)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        v.addWidget(split, 1)
+        v.addWidget(self._crear_barra())
+        self.setCentralWidget(central)
         self.setWindowTitle("Vostighard")
         self.resize(1280, 780)
 
@@ -535,7 +586,187 @@ class Ventana(QMainWindow):
             self._refrescar_panel(cid)
             self._mostrar_coleccion(cid)
 
+    # ----- barra de reproducción -----
+
+    def _crear_barra(self):
+        ajustes = QSettings("Vostighard", "Vostighard")
+        self.motor = Motor(self.con)
+        self.cover_id = None
+        self.cover_vacio = QPixmap(60, 60)
+        self.cover_vacio.fill(QColor("#26262D"))
+
+        barra = QWidget()
+        barra.setObjectName("barra")
+        barra.setFixedHeight(88)
+        lay = QHBoxLayout(barra)
+        lay.setContentsMargins(14, 8, 14, 8)
+        lay.setSpacing(16)
+
+        # izquierda: portada y títulos
+        self.np_cover = QLabel()
+        self.np_cover.setFixedSize(60, 60)
+        self.np_cover.setPixmap(self.cover_vacio)
+        self.np_titulo = QLabel("Nada sonando")
+        self.np_titulo.setObjectName("np_titulo")
+        self.np_titulo.setMinimumWidth(1)
+        self.np_sub = QLabel("")
+        self.np_sub.setObjectName("np_sub")
+        self.np_sub.setMinimumWidth(1)
+        textos = QVBoxLayout()
+        textos.addStretch()
+        textos.addWidget(self.np_titulo)
+        textos.addWidget(self.np_sub)
+        textos.addStretch()
+        izq = QWidget()
+        izq.setFixedWidth(330)
+        li = QHBoxLayout(izq)
+        li.setContentsMargins(0, 0, 0, 0)
+        li.addWidget(self.np_cover)
+        li.addLayout(textos)
+        lay.addWidget(izq)
+
+        # centro: controles y progreso
+        self.b_ant = QPushButton("◀◀")
+        self.b_ant.setObjectName("ctl")
+        self.b_play = QPushButton("▶")
+        self.b_play.setObjectName("play")
+        self.b_sig = QPushButton("▶▶")
+        self.b_sig.setObjectName("ctl")
+        controles = QHBoxLayout()
+        controles.addStretch()
+        for b in (self.b_ant, self.b_play, self.b_sig):
+            controles.addWidget(b)
+        controles.addStretch()
+        self.t_actual = QLabel("0:00")
+        self.t_actual.setObjectName("tiempo")
+        self.t_total = QLabel("0:00")
+        self.t_total.setObjectName("tiempo")
+        self.progreso = Deslizador(Qt.Horizontal)
+        self.progreso.setRange(0, 0)
+        fila_prog = QHBoxLayout()
+        fila_prog.addWidget(self.t_actual)
+        fila_prog.addWidget(self.progreso, 1)
+        fila_prog.addWidget(self.t_total)
+        centro = QVBoxLayout()
+        centro.addLayout(controles)
+        centro.addLayout(fila_prog)
+        lay.addLayout(centro, 1)
+
+        # derecha: modo y volumen
+        self.combo_modo = QComboBox()
+        for texto, clave in (("Decaimiento", "decaimiento"),
+                             ("Aleatorio", "aleatorio"),
+                             ("Secuencial", "secuencial")):
+            self.combo_modo.addItem(texto, clave)
+        self.vol = Deslizador(Qt.Horizontal)
+        self.vol.setRange(0, 100)
+        self.vol.setFixedWidth(110)
+        self.vol_txt = QLabel()
+        self.vol_txt.setObjectName("tiempo")
+        self.vol_txt.setFixedWidth(30)
+        fila_vol = QHBoxLayout()
+        fila_vol.addWidget(QLabel("Vol"))
+        fila_vol.addWidget(self.vol)
+        fila_vol.addWidget(self.vol_txt)
+        der = QVBoxLayout()
+        der.addWidget(self.combo_modo)
+        der.addLayout(fila_vol)
+        lay.addLayout(der)
+
+        # conexiones
+        self.b_ant.clicked.connect(lambda: self.motor.anterior())
+        self.b_play.clicked.connect(lambda: self.motor.alternar_pausa())
+        self.b_sig.clicked.connect(lambda: self.motor.siguiente())
+        self.combo_modo.currentIndexChanged.connect(
+            lambda _i: self.motor.cambiar_modo(self.combo_modo.currentData()))
+        self.progreso.soltado.connect(self.motor.buscar)
+        self.progreso.valueChanged.connect(self._mover_tiempo)
+        self.motor.tema_cambiado.connect(self._ahora_suena)
+        self.motor.posicion.connect(self._al_posicion)
+        self.motor.pausa.connect(lambda p: self.b_play.setText("▶" if p else "❚❚"))
+        self.motor.detenido.connect(self._nada_suena)
+        self.motor.error.connect(self.np_sub.setText)
+
+        v0 = int(ajustes.value("volumen", 100))
+        self.vol.setValue(v0)
+        self.vol_txt.setText(str(v0))
+        self.motor.volumen(v0)
+        self.vol.valueChanged.connect(self._cambiar_volumen)
+        return barra
+
+    def _ahora_suena(self, t):
+        self.np_titulo.setText(t["titulo"])
+        self.np_titulo.setToolTip(t["titulo"])
+        self.np_sub.setText(f"{t['artista']} — {t['album']}")
+        self.b_play.setText("❚❚")
+        self.t_actual.setText("0:00")
+        self.t_total.setText(fmt_duracion(t["duracion"]) or "0:00")
+        if not self.progreso.arrastrando:
+            self.progreso.setRange(0, int(t["duracion"] or 0))
+            self.progreso.setValue(0)
+        aid = t["album_id"]
+        self.cover_id = aid
+        self.np_cover.setPixmap(self.cover_vacio)
+        self.portadas.pedir(
+            f"album:{aid}",
+            lambda: imagen_album(t["album_ruta"]),
+            lambda pm, aid=aid: self._poner_cover(aid, pm),
+        )
+
+    def _poner_cover(self, aid, pm):
+        if aid != self.cover_id:
+            return  # llegó tarde: ya suena otro disco
+        if pm is None:
+            self.np_cover.setPixmap(self.cover_vacio)
+        else:
+            self.np_cover.setPixmap(pm.scaled(60, 60, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def _nada_suena(self):
+        self.np_titulo.setText("Nada sonando")
+        self.np_sub.setText("")
+        self.np_cover.setPixmap(self.cover_vacio)
+        self.b_play.setText("▶")
+        self.progreso.setRange(0, 0)
+
+    def _al_posicion(self, seg, dur):
+        if self.progreso.arrastrando:
+            return
+        self.progreso.setRange(0, int(dur))
+        self.progreso.setValue(int(seg))
+        self.t_actual.setText(fmt_duracion(seg) or "0:00")
+        self.t_total.setText(fmt_duracion(dur) or "0:00")
+
+    def _mover_tiempo(self, v):
+        if self.progreso.arrastrando:
+            self.t_actual.setText(fmt_duracion(v) or "0:00")
+
+    def _cambiar_volumen(self, v):
+        self.vol_txt.setText(str(v))
+        self.motor.volumen(v)
+        QSettings("Vostighard", "Vostighard").setValue("volumen", v)
+
+    def _doble_arbol(self, item, _columna):
+        while item.childCount():          # artista/álbum: baja hasta su primer tema
+            item = item.child(0)
+        tipo, tid, _top = item.data(0, Qt.UserRole)
+        if tipo != "track":
+            return
+        cid = self.coleccion_actual
+        pool = col.temas_detalle(self.con, cid)
+        tema = next((t for t in pool if t["id"] == tid), None)
+        if tema is not None:
+            self.motor.reproducir(tema, pool, cid)
+
+    def _doble_tabla(self, fila, _columna):
+        if 0 <= fila < len(self.filas_tabla):
+            self.motor.reproducir(self.filas_tabla[fila], self.filas_tabla, None)
+
+    def closeEvent(self, evento):
+        self.motor.cerrar()
+        super().closeEvent(evento)
+
     def _mostrar_temas(self, titulo, filas, volver, texto_boton):
+        self.filas_tabla = list(filas)
         self.titulo_temas.setText(titulo)
         self.volver = volver
         self.boton_volver.setVisible(volver is not None)

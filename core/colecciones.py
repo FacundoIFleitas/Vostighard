@@ -114,7 +114,7 @@ def contenido(con, coleccion_id):
 
 _DETALLE = """
     SELECT t.id, t.titulo, t.ruta, t.duracion,
-           al.id AS album_id, al.titulo AS album, al.anio,
+           al.id AS album_id, al.titulo AS album, al.anio, al.ruta AS album_ruta,
            ar.id AS artist_id, ar.nombre AS artista
     FROM tracks t
     JOIN albums al ON al.id = t.album_id
