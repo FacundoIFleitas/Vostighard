@@ -120,6 +120,34 @@ _DETALLE = """
     JOIN albums al ON al.id = t.album_id
     JOIN artists ar ON ar.id = al.artist_id
 """
+_ORDEN = " ORDER BY ar.nombre COLLATE NOCASE, al.anio, al.id, t.disco, t.ruta"
+
+def items_coleccion(con, coleccion_id):
+    """Lo que se agregó a la colección, tal cual: (artistas, álbumes, temas sueltos)."""
+    artistas = con.execute(
+        "SELECT a.id, a.nombre FROM collection_items i "
+        "JOIN artists a ON a.id = i.item_id "
+        "WHERE i.collection_id = ? AND i.tipo = 'artist' "
+        "ORDER BY a.nombre COLLATE NOCASE",
+        (coleccion_id,),
+    ).fetchall()
+    albumes = con.execute(
+        "SELECT al.id, al.titulo, al.anio, ar.id AS artist_id, ar.nombre AS artista "
+        "FROM collection_items i "
+        "JOIN albums al ON al.id = i.item_id "
+        "JOIN artists ar ON ar.id = al.artist_id "
+        "WHERE i.collection_id = ? AND i.tipo = 'album' "
+        "ORDER BY ar.nombre COLLATE NOCASE, al.anio, al.titulo COLLATE NOCASE",
+        (coleccion_id,),
+    ).fetchall()
+    temas = con.execute(
+        _DETALLE
+        + " WHERE t.id IN (SELECT item_id FROM collection_items "
+        "WHERE collection_id = ? AND tipo = 'track')"
+        + _ORDEN,
+        (coleccion_id,),
+    ).fetchall()
+    return artistas, albumes, temas
 
 
 def temas_detalle(con, coleccion_id):
