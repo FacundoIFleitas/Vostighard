@@ -2,7 +2,7 @@ import mpv
 from PySide6.QtCore import QObject, Signal
 
 from core import pesos as pw
-from core.modos import MODOS, AleatorioDecaimiento
+from core.modos import MODOS, AleatorioDecaimiento, Secuencial
 
 MIN_SEGUNDOS = 30     # cuenta como escuchado si sonó esto (o la mitad, si dura menos)
 MAX_FALLOS = 5        # archivos seguidos que no abren antes de detenerse
@@ -109,6 +109,35 @@ class Motor(QObject):
     def reanudar(self):
         if self.actual is not None:
             self.player.pause = False
+
+    def ir_a(self, tema):
+        """Salta a un tema (por ejemplo, desde la lista de cola)."""
+        if self.modo is None:
+            return
+        self._cerrar_tema(False)
+        self.hist.append(tema)
+        if len(self.hist) > MAX_HISTORIAL:
+            del self.hist[0]
+        self.hpos = len(self.hist) - 1
+        self._iniciar(tema)
+
+    def cola(self):
+        """(título del panel, [(tema, 'pasado'|'actual'|'proximo')])."""
+        if self.actual is None or self.modo is None:
+            return "Cola", []
+        if isinstance(self.modo, Secuencial):
+            ids = [t["id"] for t in self.temas]
+            n = ids.index(self.actual["id"]) if self.actual["id"] in ids else 0
+            filas = [(t, "pasado") for t in self.temas[max(0, n - 3):n]]
+            filas.append((self.actual, "actual"))
+            filas += [(t, "proximo") for t in self.temas[n + 1:n + 11]]
+            return "Cola", filas
+        filas = []
+        for i, t in enumerate(self.hist):
+            estado = "pasado" if i < self.hpos else "actual" if i == self.hpos else "proximo"
+            filas.append((t, estado))
+        filas.reverse()
+        return "Historial", filas[:40]
 
     def buscar(self, segundos):
         if self.actual is not None:

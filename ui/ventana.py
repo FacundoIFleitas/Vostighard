@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                QPushButton, QSplitter, QStackedWidget,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QTreeWidget, QTreeWidgetItem,
-                               QComboBox, QSlider, QStyle)
+                               QComboBox, QSlider, QStyle, QDockWidget)
 
 from core import colecciones as col
 from core.database import conectar
@@ -58,6 +58,10 @@ QSlider::handle:horizontal {{ background: #E6E1D8; width: 12px; margin: -4px 0; 
 QComboBox {{ background: #26262D; color: #E6E1D8; border: none; padding: 6px 10px; border-radius: 4px; }}
 QComboBox QAbstractItemView {{ background: #1C1C21; color: #E6E1D8;
                               selection-background-color: #3A2A1A; selection-color: {NARANJA}; }}
+                              
+QDockWidget {{ color: #8F8A80; }}
+QDockWidget::title {{ background: #1C1C21; padding: 8px; }}
+QListWidget#cola {{ background: #1C1C21; }}
 QMenu {{ background: #1C1C21; color: #E6E1D8; border: 1px solid #333; }}
 QMenu::item:selected {{ background: #3A2A1A; color: {NARANJA}; }}
 """
@@ -276,6 +280,7 @@ class Ventana(QMainWindow):
         v.addWidget(split, 1)
         v.addWidget(self._crear_barra())
         self._crear_atajos()
+        self._crear_cola()
         self.setCentralWidget(central)
         self.setWindowTitle("Vostighard")
         self.resize(1280, 780)
@@ -683,7 +688,14 @@ class Ventana(QMainWindow):
         fila_vol.addWidget(self.vol)
         fila_vol.addWidget(self.vol_txt)
         der = QVBoxLayout()
-        der.addWidget(self.combo_modo)
+        self.b_cola = QPushButton("☰ Cola")
+        self.b_cola.setObjectName("ctl")
+        self.b_cola.setCheckable(True)
+        self.b_cola.setFocusPolicy(Qt.NoFocus)
+        fila_modo = QHBoxLayout()
+        fila_modo.addWidget(self.combo_modo, 1)
+        fila_modo.addWidget(self.b_cola)
+        der.addLayout(fila_modo)
         der.addLayout(fila_vol)
         lay.addLayout(der)
 
@@ -794,6 +806,52 @@ class Ventana(QMainWindow):
         m.tema_cambiado.connect(self.mpris.actualizar_tema)
         m.pausa.connect(self.mpris.actualizar_pausa)
         m.detenido.connect(self.mpris.detener)
+
+    def _crear_cola(self):
+        self.cola_filas = []
+        self.dock = QDockWidget("Cola", self)
+        self.dock.setFeatures(QDockWidget.DockWidgetClosable)
+        self.lista_cola = QListWidget()
+        self.lista_cola.setObjectName("cola")
+        self.lista_cola.itemDoubleClicked.connect(self._saltar_cola)
+        self.dock.setWidget(self.lista_cola)
+        self.dock.setMinimumWidth(320)
+        self.addDockWidget(Qt.RightDockWidgetArea, self.dock)
+        self.dock.hide()
+
+        self.b_cola.toggled.connect(self.dock.setVisible)
+        self.dock.visibilityChanged.connect(self.b_cola.setChecked)
+        self.dock.visibilityChanged.connect(
+            lambda visible: self._refrescar_cola() if visible else None)
+        self.motor.tema_cambiado.connect(lambda _t: self._refrescar_cola())
+        self.combo_modo.currentIndexChanged.connect(lambda _i: self._refrescar_cola())
+
+    def _refrescar_cola(self):
+        titulo, filas = self.motor.cola()
+        self.dock.setWindowTitle(titulo)
+        self.cola_filas = [t for t, _estado in filas]
+        self.lista_cola.clear()
+        fila_actual = -1
+        for i, (t, estado) in enumerate(filas):
+            prefijo = "▶ " if estado == "actual" else ""
+            it = QListWidgetItem(f"{prefijo}{t['titulo']}  ·  {t['artista']}")
+            it.setToolTip(f"{t['titulo']} — {t['artista']} ({t['album']})")
+            if estado == "actual":
+                it.setForeground(QColor(NARANJA))
+                fuente = it.font()
+                fuente.setBold(True)
+                it.setFont(fuente)
+                fila_actual = i
+            elif estado == "pasado":
+                it.setForeground(QColor("#8F8A80"))
+            self.lista_cola.addItem(it)
+        if fila_actual >= 0:
+            self.lista_cola.scrollToItem(self.lista_cola.item(fila_actual))
+
+    def _saltar_cola(self, item):
+        fila = self.lista_cola.row(item)
+        if 0 <= fila < len(self.cola_filas):
+            self.motor.ir_a(self.cola_filas[fila])
 
     def closeEvent(self, evento):
         self.motor.cerrar()
