@@ -1,9 +1,14 @@
 import sqlite3
 import sys
 
+try:
+    from player.mpris import Mpris
+except ImportError:
+    Mpris = None
+
 
 from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal, QSettings
-from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout,
                                QHeaderView, QInputDialog, QLabel, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox,
@@ -270,6 +275,7 @@ class Ventana(QMainWindow):
         v.setSpacing(0)
         v.addWidget(split, 1)
         v.addWidget(self._crear_barra())
+        self._crear_atajos()
         self.setCentralWidget(central)
         self.setWindowTitle("Vostighard")
         self.resize(1280, 780)
@@ -411,6 +417,8 @@ class Ventana(QMainWindow):
             return
         item_id = item.data(Qt.UserRole)
         menu = QMenu(self)
+        a_play = menu.addAction("▶ Reproducir ahora")
+        menu.addSeparator()
         sub = menu.addMenu("Agregar a colección")
         for c in col.listar(self.con):
             sub.addAction(c["nombre"]).setData(c["id"])
@@ -418,6 +426,12 @@ class Ventana(QMainWindow):
         nueva = sub.addAction("Nueva colección...")
         elegido = menu.exec(grilla.viewport().mapToGlobal(pos))
         if elegido is None:
+            return
+        if elegido is a_play:
+            pool = (col.temas_de_artista(self.con, item_id) if tipo == "artist"
+                    else col.temas_de_album(self.con, item_id))
+            if pool:
+                self.motor.reproducir(pool[0], pool, None)
             return
         if elegido is nueva:
             cid = self._nueva_coleccion()
@@ -692,6 +706,8 @@ class Ventana(QMainWindow):
         self.vol_txt.setText(str(v0))
         self.motor.volumen(v0)
         self.vol.valueChanged.connect(self._cambiar_volumen)
+        for w in (self.b_ant, self.b_play, self.b_sig, self.combo_modo):
+            w.setFocusPolicy(Qt.NoFocus)
         return barra
 
     def _ahora_suena(self, t):
@@ -760,6 +776,24 @@ class Ventana(QMainWindow):
     def _doble_tabla(self, fila, _columna):
         if 0 <= fila < len(self.filas_tabla):
             self.motor.reproducir(self.filas_tabla[fila], self.filas_tabla, None)
+
+    def _crear_atajos(self):
+        QShortcut(QKeySequence(Qt.Key_Space), self,
+                  activated=lambda: self.motor.alternar_pausa())
+
+        self.mpris = Mpris() if Mpris is not None else None
+        if self.mpris is None:
+            print("Teclas de medios desactivadas: falta 'pip install dbus-next'")
+            return
+        m = self.motor
+        self.mpris.alternar.connect(m.alternar_pausa)
+        self.mpris.pausar.connect(m.pausar)
+        self.mpris.reanudar.connect(m.reanudar)
+        self.mpris.siguiente.connect(lambda: m.siguiente())
+        self.mpris.anterior.connect(lambda: m.anterior())
+        m.tema_cambiado.connect(self.mpris.actualizar_tema)
+        m.pausa.connect(self.mpris.actualizar_pausa)
+        m.detenido.connect(self.mpris.detener)
 
     def closeEvent(self, evento):
         self.motor.cerrar()

@@ -102,6 +102,14 @@ class Motor(QObject):
         if self.actual is not None:
             self.player.pause = not self.player.pause
 
+    def pausar(self):
+        if self.actual is not None:
+            self.player.pause = True
+
+    def reanudar(self):
+        if self.actual is not None:
+            self.player.pause = False
+
     def buscar(self, segundos):
         if self.actual is not None:
             self.player.seek(segundos, reference="absolute")
