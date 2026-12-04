@@ -175,3 +175,6 @@ def albumes_de_artista(con, artist_id):
         "ORDER BY anio, titulo COLLATE NOCASE",
         (artist_id,),
     ).fetchall()
+
+def temas_de_artista(con, artist_id):
+    return con.execute(_DETALLE + " WHERE ar.id = ?" + _ORDEN, (artist_id,)).fetchall()
