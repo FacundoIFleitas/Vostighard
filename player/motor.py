@@ -127,10 +127,16 @@ class Motor(QObject):
             return "Cola", []
         if isinstance(self.modo, Secuencial):
             ids = [t["id"] for t in self.temas]
-            n = ids.index(self.actual["id"]) if self.actual["id"] in ids else 0
-            filas = [(t, "pasado") for t in self.temas[max(0, n - 3):n]]
+            filas = [(t, "pasado") for t in self.hist[max(0, self.hpos - 3):self.hpos]]
             filas.append((self.actual, "actual"))
-            filas += [(t, "proximo") for t in self.temas[n + 1:n + 11]]
+            futuros = list(self.hist[self.hpos + 1:])[:10]  # lo que ya habías pasado con "anterior"
+            ultimo = futuros[-1] if futuros else self.actual
+            n = ids.index(ultimo["id"]) if ultimo["id"] in ids else 0
+            k = 1
+            while len(futuros) < 10 and k < len(self.temas):
+                futuros.append(self.temas[(n + k) % len(self.temas)])
+                k += 1
+            filas += [(t, "proximo") for t in futuros]
             return "Cola", filas
         filas = []
         for i, t in enumerate(self.hist):
