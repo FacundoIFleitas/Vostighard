@@ -111,3 +111,39 @@ def contenido(con, coleccion_id):
     ):
         filas.append(("tema", r["titulo"]))
     return filas
+
+_DETALLE = """
+    SELECT t.id, t.titulo, t.ruta, t.duracion,
+           al.id AS album_id, al.titulo AS album, al.anio,
+           ar.id AS artist_id, ar.nombre AS artista
+    FROM tracks t
+    JOIN albums al ON al.id = t.album_id
+    JOIN artists ar ON ar.id = al.artist_id
+"""
+
+
+def temas_detalle(con, coleccion_id):
+    """Temas de la colección con artista y álbum, para mostrar en tabla."""
+    return con.execute(
+        _DETALLE + """
+        WHERE t.id IN (SELECT item_id FROM collection_items
+                       WHERE collection_id = ? AND tipo = 'track')
+           OR t.album_id IN (SELECT item_id FROM collection_items
+                             WHERE collection_id = ? AND tipo = 'album')
+           OR al.artist_id IN (SELECT item_id FROM collection_items
+                               WHERE collection_id = ? AND tipo = 'artist')
+        """ + _ORDEN,
+        (coleccion_id, coleccion_id, coleccion_id),
+    ).fetchall()
+
+
+def temas_de_album(con, album_id):
+    return con.execute(_DETALLE + " WHERE al.id = ?" + _ORDEN, (album_id,)).fetchall()
+
+
+def albumes_de_artista(con, artist_id):
+    return con.execute(
+        "SELECT id, titulo, anio, ruta FROM albums WHERE artist_id = ? "
+        "ORDER BY anio, titulo COLLATE NOCASE",
+        (artist_id,),
+    ).fetchall()

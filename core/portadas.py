@@ -82,3 +82,10 @@ def imagen_artista(carpeta_artista):
             if audio.suffix.lower() in EXTENSIONES and _tiene_arte_incrustado(audio):
                 return "incrustada", audio
     return None
+
+def imagen_album(carpeta_album):
+    """Ruta de la portada de un álbum, o None."""
+    try:
+        return _portada_album(carpeta_album)
+    except OSError:
+        return None
