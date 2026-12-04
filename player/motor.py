@@ -10,13 +10,14 @@ MAX_HISTORIAL = 200
 
 
 class Motor(QObject):
-    """mpv + modos de reproducción + pesos. La ventana solo escucha sus señales."""
+    """mpv + modos de reproducción + pesos + cola explícita."""
 
     tema_cambiado = Signal(object)    # fila del tema que empezó
     posicion = Signal(float, float)   # segundos actuales, duración
     pausa = Signal(bool)
     detenido = Signal()
     error = Signal(str)
+    cola_cambiada = Signal()
 
     # internas: las emite el hilo de mpv y llegan al hilo de la ventana
     _fin = Signal()
@@ -33,6 +34,8 @@ class Motor(QObject):
         self.actual = None
         self.hist = []
         self.hpos = -1
+        self.explicita = []                # temas puestos a mano: tienen prioridad sobre el modo
+        self.proximo = None                # próximo tema ya sorteado (solo si mostrar_proximo)
         self._max_pos = 0.0
         self._empezo = False
         self._fallos = 0
@@ -59,16 +62,49 @@ class Motor(QObject):
     # ----- órdenes desde la ventana -----
 
     def reproducir(self, tema, temas, cid=None):
-        """Empieza 'tema' dentro del conjunto 'temas'. cid = id de colección o None."""
+        """Empieza a reproducir 'temas'. Si tema es None, lo elige el modo."""
         self._cerrar_tema(False)
         self.temas = list(temas)
         self.cid = cid
         self._fallos = 0
         self.actual = None
+        self.explicita = []
+        self.proximo = None
         self._crear_modo()
+        if tema is None:
+            tema = self.temas[0] if isinstance(self.modo, Secuencial) else self.modo.siguiente()
         self.hist = [tema]
         self.hpos = 0
         self._iniciar(tema)
+
+    def a_continuacion(self, temas):
+        """Los temas suenan justo después del actual."""
+        temas = list(temas)
+        if not temas:
+            return
+        if self.actual is None or self.modo is None:
+            self.reproducir(temas[0], temas, None)
+            return
+        self.explicita[0:0] = temas
+        self.cola_cambiada.emit()
+
+    def agregar_a_cola(self, temas):
+        """Los temas suenan después de lo que ya está en la cola."""
+        temas = list(temas)
+        if not temas:
+            return
+        if self.actual is None or self.modo is None:
+            self.reproducir(temas[0], temas, None)
+            return
+        self.explicita.extend(temas)
+        self.cola_cambiada.emit()
+
+    def quitar_de_cola(self, tema):
+        for i, t in enumerate(self.explicita):
+            if t["id"] == tema["id"]:
+                del self.explicita[i]
+                self.cola_cambiada.emit()
+                return
 
     def siguiente(self, completo=False):
         if not self.temas or self.modo is None:
@@ -78,14 +114,20 @@ class Motor(QObject):
             self.hpos += 1
             self._iniciar(self.hist[self.hpos])
             return
-        tema = self.modo.siguiente()
-        if self.actual is not None and len(self.temas) > 1 and tema["id"] == self.actual["id"]:
-            tema = self.modo.siguiente()        # evita repetir el mismo tema seguido
+        fijar = True
+        if self.explicita:
+            tema = self.explicita.pop(0)
+            fijar = False                       # no altera el lugar del modo secuencial
+            self.cola_cambiada.emit()
+        elif self.proximo is not None:
+            tema, self.proximo = self.proximo, None
+        else:
+            tema = self._elegir()
         self.hist.append(tema)
         if len(self.hist) > MAX_HISTORIAL:
             del self.hist[0]
         self.hpos = len(self.hist) - 1
-        self._iniciar(tema)
+        self._iniciar(tema, fijar)
 
     def anterior(self):
         if self.actual is None:
@@ -110,40 +152,20 @@ class Motor(QObject):
         if self.actual is not None:
             self.player.pause = False
 
-    def ir_a(self, tema):
+    def ir_a(self, tema, de_cola=False):
         """Salta a un tema (por ejemplo, desde la lista de cola)."""
         if self.modo is None:
             return
+        if de_cola:
+            self.quitar_de_cola(tema)
         self._cerrar_tema(False)
+        if self.proximo is not None and self.proximo["id"] == tema["id"]:
+            self.proximo = None
         self.hist.append(tema)
         if len(self.hist) > MAX_HISTORIAL:
             del self.hist[0]
         self.hpos = len(self.hist) - 1
         self._iniciar(tema)
-
-    def cola(self):
-        """(título del panel, [(tema, 'pasado'|'actual'|'proximo')])."""
-        if self.actual is None or self.modo is None:
-            return "Cola", []
-        if isinstance(self.modo, Secuencial):
-            ids = [t["id"] for t in self.temas]
-            filas = [(t, "pasado") for t in self.hist[max(0, self.hpos - 3):self.hpos]]
-            filas.append((self.actual, "actual"))
-            futuros = list(self.hist[self.hpos + 1:])[:10]  # lo que ya habías pasado con "anterior"
-            ultimo = futuros[-1] if futuros else self.actual
-            n = ids.index(ultimo["id"]) if ultimo["id"] in ids else 0
-            k = 1
-            while len(futuros) < 10 and k < len(self.temas):
-                futuros.append(self.temas[(n + k) % len(self.temas)])
-                k += 1
-            filas += [(t, "proximo") for t in futuros]
-            return "Cola", filas
-        filas = []
-        for i, t in enumerate(self.hist):
-            estado = "pasado" if i < self.hpos else "actual" if i == self.hpos else "proximo"
-            filas.append((t, estado))
-        filas.reverse()
-        return "Historial", filas[:40]
 
     def buscar(self, segundos):
         if self.actual is not None:
@@ -154,14 +176,71 @@ class Motor(QObject):
 
     def cambiar_modo(self, nombre):
         self.nombre_modo = nombre
+        self.proximo = None
         if self.temas:
             self._crear_modo()
+        self._asegurar_proximo()
 
     def cerrar(self):
         self._cerrar_tema(False)
         self.player.terminate()
 
+    def cola(self):
+        """(título del panel, [(tema o texto, estado)]).
+
+        estados: 'pasado', 'actual', 'proximo', 'cola' (puesto a mano), 'encabezado'.
+        """
+        if self.actual is None or self.modo is None:
+            return "Cola", []
+        filas = []
+
+        if isinstance(self.modo, Secuencial):
+            filas += [(t, "pasado") for t in self.hist[max(0, self.hpos - 3):self.hpos]]
+            filas.append((self.actual, "actual"))
+            ya = list(self.hist[self.hpos + 1:])[:10]   # lo que ya habías pasado con "anterior"
+            filas += [(t, "proximo") for t in ya]
+            if self.explicita:
+                filas.append(("En cola", "encabezado"))
+                filas += [(t, "cola") for t in self.explicita[:20]]
+            ids = [t["id"] for t in self.temas]
+            n = len(ids)
+            if ya and ya[-1]["id"] in ids:
+                inicio = ids.index(ya[-1]["id"]) + 1
+            else:
+                inicio = self.modo.i
+            cantidad = min(max(0, 10 - len(ya)), n)
+            resto = [self.temas[(inicio + k) % n] for k in range(cantidad)]
+            if resto:
+                filas.append(("Después", "encabezado"))
+                filas += [(t, "proximo") for t in resto]
+            return "Cola", filas
+
+        # modos aleatorios
+        self._asegurar_proximo()
+        arriba = [(t, "proximo") for t in self.hist[self.hpos + 1:]]
+        arriba += [(t, "cola") for t in self.explicita[:20]]
+        if self.proximo is not None:
+            arriba.append((self.proximo, "proximo"))
+        if arriba:
+            filas.append(("A continuación", "encabezado"))
+            filas += arriba
+        filas.append(("Historial", "encabezado"))
+        filas.append((self.actual, "actual"))
+        filas += [(t, "pasado") for t in reversed(self.hist[:self.hpos])][:40]
+        return "Cola", filas
+
     # ----- interno -----
+
+    def _elegir(self):
+        tema = self.modo.siguiente()
+        if self.actual is not None and len(self.temas) > 1 and tema["id"] == self.actual["id"]:
+            tema = self.modo.siguiente()        # evita repetir el mismo tema seguido
+        return tema
+
+    def _asegurar_proximo(self):
+        if (self.proximo is None and self.modo is not None and self.temas
+                and not isinstance(self.modo, Secuencial)):
+            self.proximo = self._elegir()
 
     def _crear_modo(self):
         if self.nombre_modo == "decaimiento":
@@ -172,13 +251,15 @@ class Motor(QObject):
         if self.actual is not None:
             self.modo.fijar(self.actual)
 
-    def _iniciar(self, tema):
+    def _iniciar(self, tema, fijar=True):
         self.actual = tema
         self._max_pos = 0.0
         self._empezo = False
-        self.modo.fijar(tema)
+        if fijar:
+            self.modo.fijar(tema)
         self.player.play(tema["ruta"])
         self.player.pause = False
+        self._asegurar_proximo()   # sortea el siguiente apenas empieza este (modos aleatorios)
         self.tema_cambiado.emit(tema)
 
     def _cerrar_tema(self, completo):

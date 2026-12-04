@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                QPushButton, QSplitter, QStackedWidget,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QTreeWidget, QTreeWidgetItem,
-                               QComboBox, QSlider, QStyle, QDockWidget)
+                               QComboBox, QSlider, QStyle, QDockWidget, QCheckBox)
 
 from core import colecciones as col
 from core.database import conectar
@@ -63,6 +63,7 @@ QComboBox QAbstractItemView {{ background: #1C1C21; color: #E6E1D8;
 QDockWidget {{ color: #8F8A80; }}
 QDockWidget::title {{ background: #1C1C21; padding: 8px; }}
 QListWidget#cola {{ background: #1C1C21; }}
+QCheckBox {{ color: #8F8A80; padding: 6px 8px; }}
 QMenu {{ background: #1C1C21; color: #E6E1D8; border: 1px solid #333; }}
 QMenu::item:selected {{ background: #3A2A1A; color: {NARANJA}; }}
 """
@@ -148,6 +149,19 @@ def _resolver_artista(fila):
 def _resolver_album(fila):
     return imagen_album(fila["ruta"])
 
+class PanelLista(QListWidget):
+    """Lista del panel: el clic derecho no cambia la selección (no navega)."""
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.RightButton:
+            fila = self.currentRow()
+            self.blockSignals(True)
+            super().mousePressEvent(e)
+            self.setCurrentRow(fila)
+            self.blockSignals(False)
+            return
+        super().mousePressEvent(e)
+
 class Deslizador(QSlider):
     """Slider que salta al punto donde se hace clic y se puede arrastrar."""
 
@@ -193,8 +207,9 @@ class Ventana(QMainWindow):
         self.vacio = QIcon(vacio)
 
         # panel izquierdo
-        self.panel = QListWidget()
+        self.panel = PanelLista()
         self.panel.setObjectName("panel")
+        self.panel.itemDoubleClicked.connect(self._doble_panel)
         self.panel.currentItemChanged.connect(self._cambio_panel)
         self.panel.setContextMenuPolicy(Qt.CustomContextMenu)
         self.panel.customContextMenuRequested.connect(self._menu_coleccion)
@@ -239,6 +254,8 @@ class Ventana(QMainWindow):
         self.tabla.cellClicked.connect(
             lambda f, c: QTimer.singleShot(0, lambda: self._clic_tabla(f, c)))
         self.tabla.cellDoubleClicked.connect(self._doble_tabla)
+        self.tabla.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tabla.customContextMenuRequested.connect(self._menu_tabla)
         cab = self.tabla.horizontalHeader()
         cab.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         cab.setSectionResizeMode(1, QHeaderView.Stretch)
@@ -395,12 +412,24 @@ class Ventana(QMainWindow):
         if it is None or it.data(Qt.UserRole) == 0:
             return
         cid = it.data(Qt.UserRole)
+        nombre = it.text()
         menu = QMenu(self)
+        a_play = menu.addAction("▶ Reproducir")
+        a_sig = menu.addAction("⏭ Reproducir a continuación")
+        a_cola = menu.addAction("＋ Agregar a la cola")
+        menu.addSeparator()
         a_ren = menu.addAction("Renombrar...")
         a_bor = menu.addAction("Borrar")
         elegido = menu.exec(self.panel.viewport().mapToGlobal(pos))
-        if elegido is a_ren:
-            nuevo, ok = QInputDialog.getText(self, "Renombrar", "Nuevo nombre:", text=it.text())
+        if elegido is None:
+            return
+        if elegido is a_play:
+            print("Reproducir colección", cid, nombre)
+            self._reproducir_coleccion(cid)
+        elif elegido is a_sig or elegido is a_cola:
+            self._encolar("coleccion", cid, elegido is a_sig)
+        elif elegido is a_ren:
+            nuevo, ok = QInputDialog.getText(self, "Renombrar", "Nuevo nombre:", text=nombre)
             nuevo = nuevo.strip()
             if ok and nuevo:
                 try:
@@ -409,11 +438,15 @@ class Ventana(QMainWindow):
                     QMessageBox.warning(self, "Vostighard", "Ya existe una colección con ese nombre.")
                 self._refrescar_panel(self._id_panel())
         elif elegido is a_bor:
-            r = QMessageBox.question(self, "Borrar", f"¿Borrar la colección '{it.text()}'?")
+            r = QMessageBox.question(self, "Borrar", f"¿Borrar la colección '{nombre}'?")
             if r == QMessageBox.Yes:
+                abierta = self._id_panel()
                 col.borrar(self.con, cid)
-                self._refrescar_panel(0)
-                self._mostrar_biblioteca()
+                if abierta == cid:
+                    self._refrescar_panel(0)
+                    self._mostrar_biblioteca()
+                else:
+                    self._refrescar_panel(abierta)
 
     # ----- clic derecho: agregar a colección -----
 
@@ -424,6 +457,8 @@ class Ventana(QMainWindow):
         item_id = item.data(Qt.UserRole)
         menu = QMenu(self)
         a_play = menu.addAction("▶ Reproducir ahora")
+        a_sig = menu.addAction("⏭ Reproducir a continuación")
+        a_cola = menu.addAction("＋ Agregar a la cola")
         menu.addSeparator()
         sub = menu.addMenu("Agregar a colección")
         for c in col.listar(self.con):
@@ -434,15 +469,19 @@ class Ventana(QMainWindow):
         if elegido is None:
             return
         if elegido is a_play:
-            pool = (col.temas_de_artista(self.con, item_id) if tipo == "artist"
-                    else col.temas_de_album(self.con, item_id))
+            pool = self._temas_de(tipo, item_id)
             if pool:
                 self.motor.reproducir(pool[0], pool, None)
             return
-        if elegido is nueva:
+        if elegido is a_sig or elegido is a_cola:
+            self._encolar(tipo, item_id, elegido is a_sig)
+            return
+        self._agregar_a_coleccion(tipo, item_id, None if elegido is nueva else elegido.data(),
+                                  elegido is nueva)
+
+    def _agregar_a_coleccion(self, tipo, item_id, cid, crear):
+        if crear:
             cid = self._nueva_coleccion()
-        else:
-            cid = elegido.data()
         if cid is None:
             return
         col.agregar(self.con, cid, tipo, item_id)
@@ -810,13 +849,16 @@ class Ventana(QMainWindow):
 
     def _crear_cola(self):
         self.cola_filas = []
+        self.cola_estados = []
         self.dock = QDockWidget("Cola", self)
         self.dock.setFeatures(QDockWidget.DockWidgetClosable)
+
         self.lista_cola = QListWidget()
         self.lista_cola.setObjectName("cola")
         self.lista_cola.itemDoubleClicked.connect(self._saltar_cola)
         self.lista_cola.setContextMenuPolicy(Qt.CustomContextMenu)
         self.lista_cola.customContextMenuRequested.connect(self._menu_cola)
+
         self.dock.setWidget(self.lista_cola)
         self.dock.setMinimumWidth(320)
         self.addDockWidget(Qt.RightDockWidgetArea, self.dock)
@@ -828,6 +870,9 @@ class Ventana(QMainWindow):
             lambda visible: self._refrescar_cola() if visible else None)
         self.motor.tema_cambiado.connect(lambda _t: self._refrescar_cola())
         self.combo_modo.currentIndexChanged.connect(lambda _i: self._refrescar_cola())
+        self.motor.cola_cambiada.connect(self._refrescar_cola)
+
+
 
     def _refrescar_cola(self):
         titulo, filas = self.motor.cola()
@@ -912,6 +957,102 @@ class Ventana(QMainWindow):
             self._ir_artista(t["artist_id"])
         elif elegido is a_album:
             self._ir_album(t["album_id"])
+
+
+
+    def _temas_de(self, tipo, iid):
+        if tipo == "artist":
+            return col.temas_de_artista(self.con, iid)
+        if tipo == "album":
+            return col.temas_de_album(self.con, iid)
+        if tipo == "track":
+            t = col.tema_por_id(self.con, iid)
+            return [t] if t else []
+        if tipo == "coleccion":
+            return col.temas_detalle(self.con, iid)
+        return []
+
+    def _encolar(self, tipo, iid, a_continuacion):
+        temas = self._temas_de(tipo, iid)
+        if not temas:
+            return
+        if a_continuacion:
+            self.motor.a_continuacion(temas)
+        else:
+            self.motor.agregar_a_cola(temas)
+
+    def _doble_panel(self, item):
+        self._reproducir_coleccion(item.data(Qt.UserRole))
+
+    def _reproducir_coleccion(self, cid):
+        if not cid:
+            return  # "Biblioteca"
+        pool = col.temas_detalle(self.con, cid)
+        print("Temas en la colección:", len(pool))
+        if not pool:
+            self.np_sub.setText("Esa colección está vacía")
+            return
+        self.motor.reproducir(None, pool, cid)   # el modo elige el primero
+
+    def _temas_de(self, tipo, iid):
+        if tipo == "artist":
+            return col.temas_de_artista(self.con, iid)
+        if tipo == "album":
+            return col.temas_de_album(self.con, iid)
+        if tipo == "track":
+            t = col.tema_por_id(self.con, iid)
+            return [t] if t else []
+        if tipo == "coleccion":
+            return col.temas_detalle(self.con, iid)
+        return []
+
+    def _encolar(self, tipo, iid, a_continuacion):
+        temas = self._temas_de(tipo, iid)
+        if not temas:
+            return
+        if a_continuacion:
+            self.motor.a_continuacion(temas)
+        else:
+            self.motor.agregar_a_cola(temas)
+
+    def _menu_tabla(self, pos):
+        item = self.tabla.itemAt(pos)
+        if item is None:
+            return
+        fila = item.row()
+        if not 0 <= fila < len(self.filas_tabla):
+            return
+        t = self.filas_tabla[fila]
+        menu = QMenu(self)
+        a_play = menu.addAction("▶ Reproducir este tema")
+        a_sig = menu.addAction("⏭ Reproducir a continuación")
+        a_cola = menu.addAction("＋ Agregar a la cola")
+        menu.addSeparator()
+        sub = menu.addMenu("Agregar a colección")
+        for c in col.listar(self.con):
+            sub.addAction(c["nombre"]).setData(c["id"])
+        sub.addSeparator()
+        nueva = sub.addAction("Nueva colección...")
+        menu.addSeparator()
+        a_artista = menu.addAction("Ir al artista")
+        a_album = menu.addAction("Ir al álbum")
+        elegido = menu.exec(self.tabla.viewport().mapToGlobal(pos))
+        if elegido is None:
+            return
+        if elegido is a_play:
+            self.motor.reproducir(t, self.filas_tabla, None)
+        elif elegido is a_sig:
+            self.motor.a_continuacion([t])
+        elif elegido is a_cola:
+            self.motor.agregar_a_cola([t])
+        elif elegido is a_artista:
+            self._ir_artista(t["artist_id"])
+        elif elegido is a_album:
+            self._ir_album(t["album_id"])
+        else:
+            self._agregar_a_coleccion("track", t["id"],
+                                      None if elegido is nueva else elegido.data(),
+                                      elegido is nueva)
 
     def closeEvent(self, evento):
         self.motor.cerrar()
