@@ -32,6 +32,10 @@ class _Raiz(ServiceInterface):
         return False
 
     @dbus_property(access=PropertyAccess.READ)
+    def DesktopEntry(self) -> "s":
+        return "vostighard"
+
+    @dbus_property(access=PropertyAccess.READ)
     def HasTrackList(self) -> "b":
         return False
 
