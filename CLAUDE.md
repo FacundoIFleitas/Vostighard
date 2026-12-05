@@ -22,7 +22,7 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 
 ## Estructura
 - `core/`: scanner.py, importer.py (sync: adds, re-reads by mtime, deletes missing), database.py (SQLite, automatic migration), collection.py, modes.py, weights.py, covers.py
-- `player/`: engine.py (mpv, history, queue, weights), mpris.py (media keys)
+- `player/`: play_order.py (PlayOrder: history, queue, mode; no audio, fully tested), engine.py (mpv + gapless preload + weights), mpris.py (media keys)
 - `ui/`: window.py (main window: panel, grids, table, tree), player_bar.py (PlayerBarMixin), queue_panel.py (QueuePanelMixin), cover_loader.py, widgets.py, style.py
 - `tools/`: run with `python -m tools.<name>` (audio_check, check_covers, install_desktop)
 - `assets/`: app icon
@@ -32,13 +32,14 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 ## Notas técnicas
 - mpv necesita `LC_NUMERIC=C`; Qt lo cambia al crear la QApplication, por eso el Engine lo fija antes de crear mpv (si no, segfault con locale es_ES).
 - Las portadas pueden ser una ruta o bytes (imagen incrustada); el cargador acepta las dos.
+- Gapless: el Engine mantiene en mpv [tema actual, siguiente precargado] y reconoce las transiciones por `playlist_entry_id` (evento start-file). `PlayOrder.peek()` siempre coincide con `advance()` (hay una prueba al azar que lo verifica). `gapless-audio=weak` a propósito: `yes` remuestrearía todo a la frecuencia del primer tema.
+- `loadfile` de python-mpv hay que llamarlo con argumentos por nombre (`url=`, `flags=`) para obtener el `playlist_entry_id`.
 
 ## Estado actual
 Funciona: escáner, colecciones (con exclusiones de discos/temas dentro de un artista), árbol, reproducción, modos, pesos, volumen, MPRIS (con portada y Raise), cola con historial y "A continuación", clic derecho en todos lados, portadas incrustadas, resaltado del tema que suena, arrastrar y soltar a colecciones, lanzador .desktop.
 Diciembre 2026: se ordenó el proyecto (duplicados de la cola, scripts viejos, ventana partida en módulos, importador que sincroniza, pruebas).
 
 ## Pendientes anotados
-- Reproducción gapless (precargar el siguiente tema).
 - Pulido visual y animaciones.
 - README e instrucciones de instalación (al final del proyecto).
 - Posible control de volumen fijo a 100 para calidad bit-perfect.

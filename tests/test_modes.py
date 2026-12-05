@@ -56,3 +56,9 @@ def test_decay_is_even_in_the_long_run():
         mode.register(t)
         plays[t["id"]] += 1
     assert min(plays.values()) > 800 and max(plays.values()) < 1200
+
+
+def test_decay_ignores_a_track_that_left_the_pool():
+    mode = DecayShuffle(make_tracks(3))
+    mode.register({"id": 99})
+    assert mode.weights == {1: 1.0, 2: 1.0, 3: 1.0}

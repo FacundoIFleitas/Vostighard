@@ -4,15 +4,16 @@ import mpv
 from PySide6.QtCore import QObject, Signal
 
 from core import weights
-from core.modes import MODES, DecayShuffle, Sequential
+from core.modes import DecayShuffle
+from player.play_order import PlayOrder
 
 MIN_LISTEN_SECONDS = 30   # or half the track, if it is shorter
 MAX_FAILURES = 5
-MAX_HISTORY = 200
 
 
 class Engine(QObject):
-    """mpv + playback modes + weights + explicit queue."""
+    """Plays what PlayOrder decides. The next track is always preloaded in mpv's playlist,
+    so mpv moves to it with no gap."""
 
     track_changed = Signal(object)
     position = Signal(float, float)
@@ -22,32 +23,43 @@ class Engine(QObject):
     queue_changed = Signal()
 
     # Emitted from mpv's thread, delivered on the GUI thread.
-    _ended = Signal()
+    _file_started = Signal(int)
+    _file_ended = Signal(int, int)
+    _went_idle = Signal()
     _pos = Signal(float)
     _pause = Signal(bool)
 
     def __init__(self, con):
         super().__init__()
         self.con = con
-        self.tracks = []
+        self.order = PlayOrder()
         self.collection_id = None
-        self.mode_name = "decay"
-        self.mode = None
-        self.current = None
-        self.history = []
-        self.hpos = -1
-        self.queue = []
-        self.upcoming = None
+        self._entries = {}          # mpv playlist entry id -> track
+        self._playing_id = None
+        self._preloaded_id = None
+        self._failed_id = None
         self._max_pos = 0.0
         self._started = False
         self._failures = 0
 
         # Qt switches LC_NUMERIC to the system locale; libmpv crashes unless it is "C".
         locale.setlocale(locale.LC_NUMERIC, "C")
-        self.player = mpv.MPV(vid="no", idle="yes")
-        self._ended.connect(self._on_end)
+        # gapless-audio=weak: gapless when consecutive files share the audio format,
+        # reopening the device (never resampling) when they don't.
+        self.player = mpv.MPV(vid="no", idle="yes", gapless_audio="weak", prefetch_playlist="yes")
+        self._file_started.connect(self._on_file_started)
+        self._file_ended.connect(self._on_file_ended)
+        self._went_idle.connect(self._on_idle)
         self._pos.connect(self._on_position)
         self._pause.connect(self.paused.emit)
+
+        @self.player.event_callback("start-file")
+        def _start_event(event):
+            self._file_started.emit(event.data.playlist_entry_id)
+
+        @self.player.event_callback("end-file")
+        def _end_event(event):
+            self._file_ended.emit(event.data.playlist_entry_id, event.data.reason)
 
         @self.player.property_observer("time-pos")
         def _observe_pos(_name, value):
@@ -61,81 +73,88 @@ class Engine(QObject):
         @self.player.property_observer("idle-active")
         def _observe_idle(_name, value):
             if value:
-                self._ended.emit()
+                self._went_idle.emit()
+
+    @property
+    def current(self):
+        return self.order.current
+
+    @property
+    def tracks(self):
+        return self.order.tracks
+
+    @property
+    def upcoming(self):
+        return self.order.upcoming
 
     def play(self, track, tracks, collection_id=None):
         """Start playing 'tracks'. If track is None, the mode picks the first one."""
         self._close_track(False)
-        self.tracks = list(tracks)
         self.collection_id = collection_id
         self._failures = 0
-        self.current = None
-        self.queue = []
-        self.upcoming = None
-        self._create_mode()
-        if track is None:
-            track = self.tracks[0] if isinstance(self.mode, Sequential) else self.mode.next()
-        self.history = [track]
-        self.hpos = 0
-        self._start(track)
+        first = self.order.start(tracks, track, self._saved_weights())
+        self._load(first)
+
+    def next(self):
+        if self.order.mode is None and not self.order.queue:
+            return
+        self._close_track(False)
+        track = self.order.advance()
+        if track is not None:
+            self._load(track)
+
+    def previous(self):
+        if self.current is None:
+            return
+        if (self.player.time_pos or 0) > 3 or self.order.hpos <= 0:
+            self.player.seek(0, reference="absolute")
+            return
+        self._close_track(False)
+        self._load(self.order.back())
+
+    def jump_to(self, track, from_queue=False):
+        if self.current is None:
+            return
+        self._close_track(False)
+        self.order.jump(track, from_queue)
+        self._load(track)
+        self.queue_changed.emit()
 
     def play_next(self, tracks):
         tracks = list(tracks)
         if not tracks:
             return
-        if self.current is None or self.mode is None:
+        if self.current is None:
             self.play(tracks[0], tracks)
             return
-        self.queue[0:0] = tracks
-        self.queue_changed.emit()
+        self.order.play_next(tracks)
+        self._queue_edited()
 
     def enqueue(self, tracks):
         tracks = list(tracks)
         if not tracks:
             return
-        if self.current is None or self.mode is None:
+        if self.current is None:
             self.play(tracks[0], tracks)
             return
-        self.queue.extend(tracks)
-        self.queue_changed.emit()
+        self.order.enqueue(tracks)
+        self._queue_edited()
 
     def dequeue(self, track):
-        for i, t in enumerate(self.queue):
-            if t["id"] == track["id"]:
-                del self.queue[i]
-                self.queue_changed.emit()
-                return
+        if self.order.dequeue(track):
+            self._queue_edited()
 
-    def next(self, finished=False):
-        if not self.tracks or self.mode is None:
-            return
-        self._close_track(finished)
-        if self.hpos < len(self.history) - 1:
-            self.hpos += 1
-            self._start(self.history[self.hpos])
-            return
-        pin = True
-        if self.queue:
-            track = self.queue.pop(0)
-            pin = False   # queued tracks don't move the sequential position
-            self.queue_changed.emit()
-        elif self.upcoming is not None:
-            track, self.upcoming = self.upcoming, None
-        else:
-            track = self._pick()
-        self._push_history(track)
-        self._start(track, pin)
+    def set_mode(self, name):
+        self.order.set_mode(name, self._saved_weights() if name == "decay" else None)
+        self._queue_edited()
 
-    def previous(self):
-        if self.current is None:
-            return
-        pos = self.player.time_pos or 0
-        if pos > 3 or self.hpos <= 0:
-            self.player.seek(0, reference="absolute")
-            return
-        self._close_track(False)
-        self.hpos -= 1
-        self._start(self.history[self.hpos])
+    def update_tracks(self, tracks):
+        """The playing collection changed: keep the current track, refresh the pool."""
+        self.order.update_tracks(tracks, self._saved_weights())
+        self._queue_edited()
+
+    def queue_view(self):
+        return self.order.view()
 
     def toggle_pause(self):
         if self.current is not None:
@@ -149,17 +168,6 @@ class Engine(QObject):
         if self.current is not None:
             self.player.pause = False
 
-    def jump_to(self, track, from_queue=False):
-        if self.mode is None:
-            return
-        if from_queue:
-            self.dequeue(track)
-        self._close_track(False)
-        if self.upcoming is not None and self.upcoming["id"] == track["id"]:
-            self.upcoming = None
-        self._push_history(track)
-        self._start(track)
-
     def seek(self, seconds):
         if self.current is not None:
             self.player.seek(seconds, reference="absolute")
@@ -167,114 +175,119 @@ class Engine(QObject):
     def set_volume(self, volume):
         self.player.volume = volume
 
-    def set_mode(self, name):
-        self.mode_name = name
-        self.upcoming = None
-        if self.tracks:
-            self._create_mode()
-        self._ensure_upcoming()
-
-    def update_tracks(self, tracks):
-        """The playing collection changed: keep the current track, refresh the pool."""
-        self.tracks = list(tracks)
-        ids = {t["id"] for t in self.tracks}
-        if self.upcoming is not None and self.upcoming["id"] not in ids:
-            self.upcoming = None
-        if self.tracks:
-            self._create_mode()
-        else:
-            self.mode = None
-        self._ensure_upcoming()
-        self.queue_changed.emit()
-
     def close(self):
         self._close_track(False)
         self.player.terminate()
 
-    def queue_view(self):
-        """[(track or header text, state)].
+    # ----- mpv playlist -----
 
-        states: 'past', 'current', 'next', 'queued' (added by hand), 'header'.
-        """
-        if self.current is None or self.mode is None:
-            return []
-        rows = []
+    def _append(self, track, mode):
+        result = self.player.command("loadfile", url=track["path"], flags=mode)
+        entry_id = result["playlist_entry_id"]
+        self._entries[entry_id] = track
+        return entry_id
 
-        if isinstance(self.mode, Sequential):
-            rows += [(t, "past") for t in self.history[max(0, self.hpos - 3):self.hpos]]
-            rows.append((self.current, "current"))
-            ahead = self.history[self.hpos + 1:][:10]
-            rows += [(t, "next") for t in ahead]
-            if self.queue:
-                rows.append(("En cola", "header"))
-                rows += [(t, "queued") for t in self.queue[:20]]
-            ids = [t["id"] for t in self.tracks]
-            n = len(ids)
-            if ahead and ahead[-1]["id"] in ids:
-                start = ids.index(ahead[-1]["id"]) + 1
-            else:
-                start = self.mode.i
-            count = min(max(0, 10 - len(ahead)), n)
-            rest = [self.tracks[(start + k) % n] for k in range(count)]
-            if rest:
-                rows.append(("Después", "header"))
-                rows += [(t, "next") for t in rest]
-            return rows
+    def _load(self, track):
+        """Play 'track' right now, replacing whatever mpv had."""
+        self._entries.clear()
+        self._preloaded_id = None
+        self._playing_id = self._append(track, "replace")
+        self._begin(track)
+        self.player.pause = False
+        self._sync_preload()
 
-        self._ensure_upcoming()
-        top = [(t, "next") for t in self.history[self.hpos + 1:]]
-        top += [(t, "queued") for t in self.queue[:20]]
-        if self.upcoming is not None:
-            top.append((self.upcoming, "next"))
-        if top:
-            rows.append(("A continuación", "header"))
-            rows += top
-        rows.append(("Historial", "header"))
-        rows.append((self.current, "current"))
-        rows += [(t, "past") for t in reversed(self.history[:self.hpos])][:40]
-        return rows
-
-    def _push_history(self, track):
-        self.history.append(track)
-        if len(self.history) > MAX_HISTORY:
-            del self.history[0]
-        self.hpos = len(self.history) - 1
-
-    def _pick(self):
-        track = self.mode.next()
-        if self.current is not None and len(self.tracks) > 1 and track["id"] == self.current["id"]:
-            track = self.mode.next()
-        return track
-
-    def _ensure_upcoming(self):
-        if (self.upcoming is None and self.mode is not None and self.tracks
-                and not isinstance(self.mode, Sequential)):
-            self.upcoming = self._pick()
-
-    def _create_mode(self):
-        if self.mode_name == "decay":
-            saved = weights.load(self.con, self.collection_id) if self.collection_id is not None else None
-            self.mode = DecayShuffle(self.tracks, weights=saved)
-        else:
-            self.mode = MODES[self.mode_name](self.tracks)
-        if self.current is not None:
-            self.mode.pin(self.current)
-
-    def _start(self, track, pin=True):
-        self.current = track
+    def _begin(self, track):
         self._max_pos = 0.0
         self._started = False
-        if pin:
-            self.mode.pin(track)
-        self.player.play(track["path"])
-        self.player.pause = False
-        self._ensure_upcoming()
         self.track_changed.emit(track)
+
+    def _sync_preload(self):
+        """Keep exactly the track that PlayOrder will play next after the current one."""
+        wanted = self.order.peek() if self.current is not None else None
+        preloaded = self._entries.get(self._preloaded_id)
+        if preloaded is not None and wanted is not None and preloaded["id"] == wanted["id"]:
+            return
+        if self._preloaded_id is not None:
+            self._remove_entry(self._preloaded_id)
+            self._preloaded_id = None
+        if wanted is not None:
+            self._preloaded_id = self._append(wanted, "append")
+
+    def _remove_entry(self, entry_id):
+        self._entries.pop(entry_id, None)
+        for index, entry in enumerate(self.player.playlist):
+            if entry.get("id") == entry_id:
+                self.player.playlist_remove(index)
+                return
+
+    def _queue_edited(self):
+        self._sync_preload()
+        self.queue_changed.emit()
+
+    def _on_file_started(self, entry_id):
+        if entry_id == self._playing_id or entry_id != self._preloaded_id:
+            return
+        # mpv moved on by itself to the preloaded track.
+        previous_id = self._playing_id
+        failed = self._failed_id == previous_id
+        self._close_track(finished=True)
+        expected = self._entries[entry_id]
+        track = self.order.advance()
+        if track is None or track["id"] != expected["id"]:
+            if track is not None:
+                self._load(track)
+            return
+        self._playing_id, self._preloaded_id = entry_id, None
+        if previous_id is not None:
+            self._remove_entry(previous_id)
+        if failed and not self._count_failure():
+            return
+        self._begin(track)
+        self._sync_preload()
+        self.queue_changed.emit()
+
+    def _on_file_ended(self, entry_id, reason):
+        if reason == mpv.MpvEventEndFile.ERROR and entry_id == self._playing_id:
+            self._failed_id = entry_id
+            track = self._entries.get(entry_id)
+            self.error.emit(f"No se pudo reproducir: {track['path'] if track else '?'}")
+
+    def _on_idle(self):
+        """mpv ran out of files (nothing preloaded, or the preloaded one failed too)."""
+        if self.current is None or not self.player.idle_active:
+            return
+        if not self._started and not self._count_failure():
+            return
+        self._close_track(finished=True)
+        track = self.order.advance()
+        if track is None:
+            self.order.current = None
+            self.stopped.emit()
+            return
+        self._load(track)
+
+    def _count_failure(self):
+        """False when too many files in a row failed and playback stopped."""
+        self._failures += 1
+        if self._failures >= MAX_FAILURES:
+            self.player.stop()
+            self.order.current = None
+            self.stopped.emit()
+            return False
+        return True
+
+    # ----- listening and weights -----
+
+    def _saved_weights(self):
+        if self.collection_id is None:
+            return None
+        return weights.load(self.con, self.collection_id)
 
     def _close_track(self, finished):
         """Decide whether the track that was playing counts as listened."""
         t = self.current
-        if t is None or self.mode is None:
+        mode = self.order.mode
+        if t is None or mode is None:
             return
         if finished:
             listened = self._started
@@ -283,23 +296,9 @@ class Engine(QObject):
             needed = min(MIN_LISTEN_SECONDS, duration * 0.5) if duration else MIN_LISTEN_SECONDS
             listened = self._max_pos >= needed
         if listened:
-            self.mode.register(t)
-            if self.collection_id is not None and isinstance(self.mode, DecayShuffle):
-                weights.save(self.con, self.collection_id, self.mode.weights)
-
-    def _on_end(self):
-        if self.current is None or not self.player.idle_active:
-            return
-        if not self._started:
-            self._failures += 1
-            self.error.emit(f"No se pudo reproducir: {self.current['path']}")
-            if self._failures >= MAX_FAILURES:
-                self.current = None
-                self.stopped.emit()
-                return
-        else:
-            self._failures = 0
-        self.next(finished=True)
+            mode.register(t)
+            if self.collection_id is not None and isinstance(mode, DecayShuffle):
+                weights.save(self.con, self.collection_id, mode.weights)
 
     def _on_position(self, seconds):
         if self.current is None:
@@ -308,6 +307,7 @@ class Engine(QObject):
             if seconds > 2:   # late event from the previous track
                 return
             self._started = True
+            self._failures = 0
         self._max_pos = max(self._max_pos, seconds)
         duration = self.player.duration or self.current["duration"] or 0
         self.position.emit(seconds, float(duration))

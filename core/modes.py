@@ -24,8 +24,11 @@ class Sequential(Mode):
         super().__init__(tracks)
         self.i = 0
 
+    def peek(self):
+        return self.tracks[self.i % len(self.tracks)]
+
     def next(self):
-        track = self.tracks[self.i % len(self.tracks)]
+        track = self.peek()
         self.i += 1
         return track
 
@@ -66,6 +69,8 @@ class DecayShuffle(Mode):
 
     def register(self, track):
         tid = track["id"]
+        if tid not in self.weights:   # left the pool while it was playing
+            return
         self.weights[tid] = max(self.weights[tid] * DECAY, self._min_weight())
         for other in self.weights:
             if other != tid:
