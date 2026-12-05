@@ -24,7 +24,8 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 - `core/`: scanner.py, importer.py (sync: adds, re-reads by mtime, deletes missing), database.py (SQLite, automatic migration), collection.py, modes.py, weights.py, covers.py
 - `player/`: engine.py (mpv, history, queue, weights), mpris.py (media keys)
 - `ui/`: window.py (main window: panel, grids, table, tree), player_bar.py (PlayerBarMixin), queue_panel.py (QueuePanelMixin), cover_loader.py, widgets.py, style.py
-- `tools/`: diagnostics, run with `python -m tools.<name>`
+- `tools/`: run with `python -m tools.<name>` (audio_check, check_covers, install_desktop)
+- `assets/`: app icon
 - `tests/`: pytest (`python -m pytest`), uses a temporary database
 - `main.py`: entry point. `import_library.py [folder]`: syncs the database. `vostighard.db` is ignored by Git.
 
@@ -33,15 +34,11 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 - Las portadas pueden ser una ruta o bytes (imagen incrustada); el cargador acepta las dos.
 
 ## Estado actual
-Funciona: escáner, colecciones, árbol, reproducción, modos, pesos, volumen, MPRIS, cola con historial y "A continuación", clic derecho en todos lados, portadas incrustadas.
+Funciona: escáner, colecciones (con exclusiones de discos/temas dentro de un artista), árbol, reproducción, modos, pesos, volumen, MPRIS (con portada y Raise), cola con historial y "A continuación", clic derecho en todos lados, portadas incrustadas, resaltado del tema que suena, arrastrar y soltar a colecciones, lanzador .desktop.
 Diciembre 2026: se ordenó el proyecto (duplicados de la cola, scripts viejos, ventana partida en módulos, importador que sincroniza, pruebas).
 
 ## Pendientes anotados
 - Reproducción gapless (precargar el siguiente tema).
-- Resaltar el tema que suena en la lista de la colección.
-- Quitar discos o temas sueltos dentro de un artista agregado a una colección.
-- Arrastrar y soltar a colecciones.
-- Archivo `.desktop` para que el control de medios aparezca en el escritorio.
 - Pulido visual y animaciones.
 - README e instrucciones de instalación (al final del proyecto).
 - Posible control de volumen fijo a 100 para calidad bit-perfect.
