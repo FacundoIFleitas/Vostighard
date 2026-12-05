@@ -1,5 +1,6 @@
 import sqlite3
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QPolygon
@@ -17,6 +18,8 @@ from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
 from ui.style import COVER_SIZE, LINK, ORANGE, STYLESHEET, format_duration
 from ui.widgets import PanelList
+
+APP_ICON = Path(__file__).resolve().parent.parent / "assets" / "vostighard.svg"
 
 LIBRARY = 0   # panel row id of "Biblioteca"
 PAGE_ARTISTS, PAGE_ALBUMS, PAGE_TRACKS, PAGE_COLLECTION = range(4)
@@ -142,6 +145,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self._build_queue_panel()
         self.setCentralWidget(central)
         self.setWindowTitle("Vostighard")
+        self.setWindowIcon(QIcon(str(APP_ICON)))
         self.resize(1280, 780)
 
         self.engine.track_changed.connect(lambda _t: self._highlight_playing())
@@ -622,6 +626,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    app.setApplicationName("Vostighard")
+    app.setDesktopFileName("vostighard")
     app.setStyleSheet(STYLESHEET)
     window = Window()
     window.show()

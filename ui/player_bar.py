@@ -195,3 +195,9 @@ class PlayerBarMixin:
         e.track_changed.connect(self.mpris.update_track)
         e.paused.connect(self.mpris.update_paused)
         e.stopped.connect(self.mpris.stop)
+        self.mpris.raise_window.connect(self._bring_to_front)
+
+    def _bring_to_front(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()

@@ -1,5 +1,6 @@
 import asyncio
 import threading
+from pathlib import Path
 
 from dbus_next import PropertyAccess, Variant
 from dbus_next.aio import MessageBus
@@ -7,17 +8,21 @@ from dbus_next.service import ServiceInterface, dbus_property, method
 
 from PySide6.QtCore import QObject, Signal
 
+from core.covers import album_cover
+
 BUS_NAME = "org.mpris.MediaPlayer2.vostighard"
 OBJECT_PATH = "/org/mpris/MediaPlayer2"
+ART_CACHE = Path.home() / ".cache" / "vostighard"
 
 
 class _Root(ServiceInterface):
-    def __init__(self):
+    def __init__(self, bridge):
         super().__init__("org.mpris.MediaPlayer2")
+        self.bridge = bridge
 
     @method()
     def Raise(self):
-        pass
+        self.bridge.raise_window.emit()
 
     @method()
     def Quit(self):
@@ -29,7 +34,7 @@ class _Root(ServiceInterface):
 
     @dbus_property(access=PropertyAccess.READ)
     def CanRaise(self) -> "b":
-        return False
+        return True
 
     @dbus_property(access=PropertyAccess.READ)
     def DesktopEntry(self) -> "s":
@@ -164,6 +169,7 @@ class Mpris(QObject):
     pause = Signal()
     play = Signal()
     toggle = Signal()
+    raise_window = Signal()
 
     def __init__(self):
         super().__init__()
@@ -183,7 +189,7 @@ class Mpris(QObject):
 
     async def _serve(self):
         bus = await MessageBus().connect()
-        bus.export(OBJECT_PATH, _Root())
+        bus.export(OBJECT_PATH, _Root(self))
         bus.export(OBJECT_PATH, self.player)
         await bus.request_name(BUS_NAME)
         await asyncio.Future()
@@ -193,19 +199,35 @@ class Mpris(QObject):
             self.loop.call_soon_threadsafe(fn, *args)
 
     def update_track(self, t):
-        length = int((t["duration"] or 0) * 1_000_000)
+        self._call(self._publish_track, dict(t))
+
+    def _publish_track(self, t):
         meta = {
             "mpris:trackid": Variant("o", f"/org/vostighard/track/{t['id']}"),
-            "mpris:length": Variant("x", length),
+            "mpris:length": Variant("x", int((t["duration"] or 0) * 1_000_000)),
             "xesam:title": Variant("s", t["title"]),
             "xesam:artist": Variant("as", [t["artist"]]),
             "xesam:album": Variant("s", t["album"]),
         }
-        self._call(self.player.set_meta, meta)
-        self._call(self.player.set_status, "Playing")
+        art = _art_url(t)
+        if art:
+            meta["mpris:artUrl"] = Variant("s", art)
+        self.player.set_meta(meta)
+        self.player.set_status("Playing")
 
     def update_paused(self, paused):
         self._call(self.player.set_status, "Paused" if paused else "Playing")
 
     def stop(self):
         self._call(self.player.set_status, "Stopped")
+
+def _art_url(t):
+    cover = album_cover(t["album_path"])
+    if isinstance(cover, bytes):
+        ART_CACHE.mkdir(parents=True, exist_ok=True)
+        extension = ".png" if cover.startswith(b"\x89PNG") else ".jpg"
+        path = ART_CACHE / f"album-{t['album_id']}{extension}"
+        if not path.exists():
+            path.write_bytes(cover)
+        return path.as_uri()
+    return Path(cover).as_uri() if cover else None
