@@ -3,13 +3,13 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QPolygon
+from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QPainter, QPixmap, QPolygon
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout,
-                               QHeaderView, QInputDialog, QLabel, QListWidget,
+                               QHeaderView, QInputDialog, QLabel,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                QPushButton, QSplitter, QStackedWidget,
-                               QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
-                               QVBoxLayout, QWidget)
+                               QTableWidgetItem, QTreeWidgetItem,
+                               QToolTip, QVBoxLayout, QWidget)
 
 from core import collection as col
 from core.database import connect
@@ -17,7 +17,7 @@ from ui.cover_loader import CoverLoader, resolve_album, resolve_artist
 from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
 from ui.style import COVER_SIZE, EXCLUDED, LINK, ORANGE, STYLESHEET, format_duration
-from ui.widgets import PanelList
+from ui.widgets import DragGrid, DragTable, DragTree, PanelList
 
 APP_ICON = Path(__file__).resolve().parent.parent / "assets" / "vostighard.svg"
 
@@ -28,6 +28,11 @@ EXCLUDED_ROLE = Qt.UserRole + 1
 
 def album_label(title, year):
     return f"{year} · {title}" if year else title
+
+
+def _selecting():
+    """Ctrl/Shift click selects several items instead of following a link."""
+    return bool(QApplication.keyboardModifiers() & (Qt.ControlModifier | Qt.ShiftModifier))
 
 
 def play_icon(size=12):
@@ -59,7 +64,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         empty.fill(QColor("#26262D"))
         self.empty_icon = QIcon(empty)
 
-        self.panel = PanelList()
+        self.panel = PanelList(LIBRARY)
+        self.panel.items_dropped.connect(self._on_items_dropped)
         self.panel.setObjectName("panel")
         self.panel.itemDoubleClicked.connect(lambda it: self._play_collection(it.data(Qt.UserRole)))
         self.panel.currentItemChanged.connect(self._on_panel_changed)
@@ -75,7 +81,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         lay.addWidget(self.panel)
         lay.addWidget(btn_new)
 
-        self.artist_grid = self._grid()
+        self.artist_grid = self._grid("artist")
         self.artist_grid.itemDoubleClicked.connect(lambda it: self._go_to_artist(it.data(Qt.UserRole)))
         self.artist_grid.customContextMenuRequested.connect(
             lambda pos: self._grid_menu(self.artist_grid, pos, "artist"))
@@ -84,7 +90,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.artist_title = QLabel()
         btn_library = QPushButton("← Biblioteca")
         btn_library.clicked.connect(self._show_library)
-        self.album_grid = self._grid()
+        self.album_grid = self._grid("album")
         self.album_grid.itemDoubleClicked.connect(lambda it: self._show_album(it.data(Qt.UserRole)))
         self.album_grid.customContextMenuRequested.connect(
             lambda pos: self._grid_menu(self.album_grid, pos, "album"))
@@ -93,7 +99,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.tracks_title = QLabel()
         self.btn_back = QPushButton("← Volver")
         self.btn_back.clicked.connect(lambda: self.back_action and self.back_action())
-        self.table = QTableWidget(0, 5)
+        self.table = DragTable(0, 5, lambda row: self.table_rows[row]["id"])
         self.table.setHorizontalHeaderLabels(["#", "Título", "Artista", "Álbum", "Duración"])
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
@@ -113,7 +119,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         page_tracks = self._page(self.tracks_title, self.btn_back, self.table)
 
         self.collection_title = QLabel()
-        self.tree = QTreeWidget()
+        self.tree = DragTree()
         self.tree.setHeaderLabels(["Título", "Artista", "Álbum", "Duración"])
         self.tree.setAlternatingRowColors(True)
         self.tree.setUniformRowHeights(True)
@@ -155,17 +161,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self._refresh_panel(LIBRARY)
         self._show_library()
 
-    def _grid(self):
-        g = QListWidget()
-        g.setViewMode(QListWidget.IconMode)
-        g.setIconSize(QSize(COVER_SIZE, COVER_SIZE))
-        g.setGridSize(QSize(COVER_SIZE + 28, COVER_SIZE + 84))
-        g.setResizeMode(QListWidget.Adjust)
-        g.setMovement(QListWidget.Static)
-        g.setUniformItemSizes(True)
-        g.setWordWrap(True)
-        g.setContextMenuPolicy(Qt.CustomContextMenu)
-        return g
+    def _grid(self, kind):
+        return DragGrid(kind, QSize(COVER_SIZE, COVER_SIZE), QSize(COVER_SIZE + 28, COVER_SIZE + 84))
 
     def _page(self, title, button, content):
         w = QWidget()
@@ -366,7 +363,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.pages.setCurrentIndex(PAGE_TRACKS)
 
     def _table_clicked(self, row, column):
-        if column not in (2, 3):
+        if column not in (2, 3) or _selecting():
             return
         item = self.table.item(row, column)
         target = item.data(Qt.UserRole) if item else None
@@ -544,7 +541,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         QTimer.singleShot(0, lambda: self.tree.verticalScrollBar().setValue(scroll))
 
     def _tree_clicked(self, item, column):
-        if column not in (1, 2):
+        if column not in (1, 2) or _selecting():
             return
         target = item.data(column, Qt.UserRole)
         if target is None:
@@ -613,6 +610,18 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         elif chosen is a_include_album:
             col.include(self.con, cid, "album", album_id)
             self._collection_changed(cid)
+
+    def _on_items_dropped(self, cid, refs):
+        if cid is None:
+            cid = self._new_collection()
+            if cid is None:
+                return
+        for kind, item_id in refs:
+            col.add(self.con, cid, kind, item_id)
+        self._refresh_panel(self._panel_id())
+        self._collection_changed(cid)
+        what = "1 elemento" if len(refs) == 1 else f"{len(refs)} elementos"
+        QToolTip.showText(QCursor.pos(), f"{what} agregado a «{col.name_of(self.con, cid)}»")
 
     def _collection_changed(self, cid):
         if self.engine.collection_id == cid:
