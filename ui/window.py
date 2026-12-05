@@ -1,8 +1,8 @@
 import sqlite3
 import sys
 
-from PySide6.QtCore import QRect, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QPolygon
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout,
                                QHeaderView, QInputDialog, QLabel, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox,
@@ -26,6 +26,18 @@ def album_label(title, year):
     return f"{year} · {title}" if year else title
 
 
+def play_icon(size=12):
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(ORANGE))
+    p.drawPolygon(QPolygon([QPoint(1, 0), QPoint(size - 1, size // 2), QPoint(1, size)]))
+    p.end()
+    return QIcon(pm)
+
+
 class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
     def __init__(self):
         super().__init__()
@@ -34,6 +46,9 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.current_collection = None
         self.back_action = None
         self.table_rows = []
+        self.tree_track_items = {}
+        self.highlighted_items = []
+        self.play_icon = play_icon()
         self._placeholders = {}
 
         empty = QPixmap(COVER_SIZE, COVER_SIZE)
@@ -128,6 +143,9 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.setCentralWidget(central)
         self.setWindowTitle("Vostighard")
         self.resize(1280, 780)
+
+        self.engine.track_changed.connect(lambda _t: self._highlight_playing())
+        self.engine.stopped.connect(self._highlight_playing)
 
         self._refresh_panel(LIBRARY)
         self._show_library()
@@ -340,6 +358,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
                     cell.setData(Qt.UserRole, t["album_id"])
                     cell.setForeground(QColor(LINK))
                 self.table.setItem(i, j, cell)
+        self._highlight_playing()
         self.pages.setCurrentIndex(PAGE_TRACKS)
 
     def _table_clicked(self, row, column):
@@ -420,6 +439,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
 
         artists, albums, tracks = col.items(self.con, cid)
         self.tree.clear()
+        self.tree_track_items = {}
+        self.highlighted_items = []
 
         for a in artists:
             artist_albums = col.albums_of_artist(self.con, a["id"])
@@ -441,6 +462,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         for t in tracks:
             self.tree.addTopLevelItem(self._track_tree_item(t, top=True))
 
+        self._highlight_playing()
         self.pages.setCurrentIndex(PAGE_COLLECTION)
 
     def _track_tree_item(self, t, top=False):
@@ -450,6 +472,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         it.setData(2, Qt.UserRole, t["album_id"])
         it.setForeground(1, QColor(LINK))
         it.setForeground(2, QColor(LINK))
+        self.tree_track_items.setdefault(t["id"], []).append(it)
         return it
 
     def _album_tree_item(self, album_id, artist_id, artist, title, year, top=False):
@@ -518,6 +541,46 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             col.remove(self.con, cid, kind, item_id)
             self._refresh_panel(cid)
             self._show_collection(cid)
+
+    # ----- now playing highlight -----
+
+    def _highlight_playing(self):
+        current = self.engine.current["id"] if self.engine.current is not None else None
+        for row, t in enumerate(self.table_rows):
+            self._paint_table_row(row, t["id"] == current)
+        for it in self.highlighted_items:
+            self._paint_tree_item(it, False)
+        self.highlighted_items = self.tree_track_items.get(current, [])
+        for it in self.highlighted_items:
+            self._paint_tree_item(it, True)
+
+    def _paint_table_row(self, row, playing):
+        number = self.table.item(row, 0)
+        if number is None:
+            return
+        number.setText("" if playing else str(row + 1))
+        number.setIcon(self.play_icon if playing else QIcon())
+        for column in range(self.table.columnCount()):
+            cell = self.table.item(row, column)
+            font = cell.font()
+            font.setBold(playing)
+            cell.setFont(font)
+        title = self.table.item(row, 1)
+        if playing:
+            title.setForeground(QColor(ORANGE))
+        else:
+            title.setData(Qt.ForegroundRole, None)
+
+    def _paint_tree_item(self, it, playing):
+        it.setIcon(0, self.play_icon if playing else QIcon())
+        font = it.font(0)
+        font.setBold(playing)
+        for column in range(self.tree.columnCount()):
+            it.setFont(column, font)
+        if playing:
+            it.setForeground(0, QColor(ORANGE))
+        else:
+            it.setData(0, Qt.ForegroundRole, None)
 
     # ----- playback helpers -----
 
