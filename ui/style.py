@@ -16,6 +16,7 @@ QMainWindow, QSplitter, QStackedWidget, QWidget#page {{ background: {BACKGROUND}
 QLabel {{ color: #E6E1D8; }}
 QLabel#title {{ font-size: 22px; font-weight: bold; }}
 QLabel#subtitle {{ color: {MUTED}; font-size: 13px; }}
+QLabel#sync_status {{ color: {MUTED}; font-size: 11px; padding: 0 4px; }}
 QLabel#section {{ color: #6E6A62; font-size: 11px; font-weight: bold; padding: 14px 10px 4px 10px; }}
 QPushButton#back {{ background: transparent; color: {MUTED}; padding: 2px 0; text-align: left; }}
 QPushButton#back:hover {{ background: transparent; color: {ORANGE}; }}

@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QPoint, QRect, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QPolygon, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication,
-                               QHeaderView, QInputDialog, QLineEdit,
+                               QHeaderView, QInputDialog, QLabel, QLineEdit,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                QPushButton, QSplitter, QStackedWidget,
                                QTableWidgetItem, QTreeWidgetItem,
@@ -14,9 +14,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication,
 from core import collection as col
 from core.backup import BACKUP_DIR, backup_file, write_export
 from core.database import DB_PATH, connect
+from core.importer import MUSIC_ROOT
 from core.search import search
 from ui.cover_loader import CoverLoader, resolve_album, resolve_artist
 from ui.icons import icon
+from ui.library_sync import LibrarySync
 from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
 from ui.style import COVER_SIZE, EXCLUDED, HEADER_COVER, LINK, MUTED, ORANGE, STYLESHEET, format_duration
@@ -66,9 +68,10 @@ def play_icon(size=12):
 
 
 class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
-    def __init__(self, db_path=DB_PATH, backup_dir=BACKUP_DIR):
+    def __init__(self, db_path=DB_PATH, backup_dir=BACKUP_DIR, music_root=MUSIC_ROOT):
         super().__init__()
-        self.db_path, self.backup_dir = db_path, backup_dir
+        self.db_path, self.backup_dir, self.music_root = db_path, backup_dir, music_root
+        self.sync = None
         backup_file(db_path, backup_dir)   # before connect() migrates anything
         self.con = connect(db_path)
         self.covers = CoverLoader()
@@ -129,7 +132,20 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         new_row.setObjectName("panel_footer")
         new_lay = QVBoxLayout(new_row)
         new_lay.setContentsMargins(10, 8, 10, 10)
+        new_lay.setSpacing(6)
+        self.sync_status = QLabel()
+        self.sync_status.setObjectName("sync_status")
+        self.sync_status.setWordWrap(True)
+        self.sync_status.hide()
+        self.btn_sync = QPushButton("Actualizar biblioteca")
+        self.btn_sync.setObjectName("secondary")
+        self.btn_sync.setIcon(icon("refresh", MUTED, 14))
+        self.btn_sync.setFocusPolicy(Qt.NoFocus)
+        self.btn_sync.setToolTip(f"Buscar cambios en {music_root}")
+        self.btn_sync.clicked.connect(self._sync_library)
+        new_lay.addWidget(self.sync_status)
         new_lay.addWidget(btn_new)
+        new_lay.addWidget(self.btn_sync)
         lay.addWidget(new_row)
 
         self.artist_grid = self._grid("artist")
@@ -930,6 +946,51 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             return
         self.engine.play(None, pool, cid)
 
+    # ----- library sync -----
+
+    def _sync_library(self):
+        if self.sync is not None:
+            return
+        backup_file(self.db_path, self.backup_dir)   # the sync may delete tracks and their collection items
+        self.btn_sync.setEnabled(False)
+        self.btn_sync.setText("Actualizando...")
+        self.sync_status.setText("Leyendo la carpeta de música...")
+        self.sync_status.show()
+        self.sync = LibrarySync(self.db_path, self.music_root)
+        self.sync.progress.connect(lambda done, total: self.sync_status.setText(f"Álbum {done} de {total}"))
+        self.sync.synced.connect(self._library_synced)
+        self.sync.failed.connect(lambda message: self.sync_status.setText(message))
+        self.sync.finished.connect(self._sync_finished)
+        self.sync.start()
+
+    def _sync_finished(self):
+        self.sync.deleteLater()
+        self.sync = None
+        self.btn_sync.setEnabled(True)
+        self.btn_sync.setText("Actualizar biblioteca")
+
+    def _library_synced(self, result):
+        changes = summary(plural(result["new"], "nuevo", "nuevos"),
+                          plural(result["updated"], "actualizado", "actualizados"),
+                          plural(result["deleted"], "borrado", "borrados"))
+        self.sync_status.setText(f"Listo: {changes}")
+        self.covers.cache.clear()
+        self._refresh_panel(self._panel_id())
+        existing = {c["id"] for c in col.list_all(self.con)}
+        if self.engine.collection_id in existing:
+            self.engine.update_tracks(col.tracks(self.con, self.engine.collection_id))
+        page = self.pages.currentIndex()
+        if page == PAGE_COLLECTION and self.current_collection in existing:
+            self._show_collection(self.current_collection, keep_state=True)
+        elif page == PAGE_SEARCH:
+            self._run_search()
+        elif page == PAGE_ALBUMS and col.artist(self.con, self.header_artist_id) is not None:
+            self._go_to_artist(self.header_artist_id)
+        elif page == PAGE_TRACKS and col.album(self.con, self.header_album_id) is not None:
+            self._show_album(self.header_album_id)
+        else:
+            self._show_library()
+
     # ----- session -----
 
     def _save_session(self):
@@ -963,6 +1024,9 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self._show_paused(True)
 
     def closeEvent(self, event):
+        if self.sync is not None:
+            self.sync.requestInterruption()
+            self.sync.wait()
         self._save_session()
         self.covers.shutdown()
         self.engine.close()

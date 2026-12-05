@@ -5,9 +5,7 @@ Usage: python import_library.py [folder]
 import sys
 
 from core.database import connect
-from core.importer import import_library
-
-MUSIC_ROOT = "/mnt/general/Musica"
+from core.importer import MUSIC_ROOT, import_library
 
 root = sys.argv[1] if len(sys.argv) > 1 else MUSIC_ROOT
 con = connect()

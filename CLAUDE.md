@@ -21,9 +21,9 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 - Estilo visual: oscuro con naranja apagado (`#D9822B` sobre `#16161A`), nada fluorescente.
 
 ## Estructura
-- `core/`: scanner.py, importer.py (sync: adds, re-reads by mtime, deletes missing), database.py (SQLite, automatic migration), collection.py, modes.py, weights.py, covers.py
+- `core/`: scanner.py, importer.py (sync: adds, re-reads by mtime, deletes missing; MUSIC_ROOT), search.py (accent/case-insensitive), database.py (SQLite, automatic migration), collection.py, modes.py, weights.py, covers.py
 - `player/`: audio_output.py (real device rate from /proc/asound, file format), play_order.py (PlayOrder: history, queue, mode; no audio, fully tested), engine.py (mpv + gapless preload + weights), mpris.py (media keys)
-- `ui/`: window.py (main window: panel, grids, table, tree), player_bar.py (PlayerBarMixin), queue_panel.py (QueuePanelMixin), cover_loader.py, widgets.py (drag views, PageHeader, fade), icons.py (QPainter icons), style.py
+- `ui/`: window.py (main window: panel, grids, table, tree), player_bar.py (PlayerBarMixin), queue_panel.py (QueuePanelMixin), cover_loader.py, library_sync.py (sync on a QThread), widgets.py (drag views, PageHeader, fade), icons.py (QPainter icons), style.py
 - `tools/`: run with `python -m tools.<name>` (audio_check, check_covers, install_desktop)
 - `assets/`: app icon
 - `tests/`: pytest (`python -m pytest`), uses a temporary database
@@ -37,15 +37,12 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 - `loadfile` de python-mpv hay que llamarlo con argumentos por nombre (`url=`, `flags=`) para obtener el `playlist_entry_id`.
 
 ## Estado actual
-Funciona: escáner, colecciones (con exclusiones de discos/temas dentro de un artista), árbol, reproducción, modos, pesos, volumen, MPRIS (con portada y Raise), cola con historial y "A continuación", clic derecho en todos lados, portadas incrustadas, resaltado del tema que suena, arrastrar y soltar a colecciones, lanzador .desktop, backups automáticos y exportación de colecciones, pulido visual (íconos, encabezados con portada).
+Funciona: escáner, colecciones (con exclusiones de discos/temas dentro de un artista), árbol, reproducción, modos, pesos, volumen, MPRIS (con portada y Raise), cola con historial y "A continuación", clic derecho en todos lados, portadas incrustadas, resaltado del tema que suena, arrastrar y soltar a colecciones, lanzador .desktop, backups automáticos y exportación de colecciones, pulido visual (íconos, encabezados con portada), recordar estado al cerrar (modo, colección, tema y posición, en pausa), búsqueda Ctrl+F, botón "Actualizar biblioteca" en segundo plano.
+GitHub: repositorio privado `origin` (v0.1 etiquetada). Facundo hace el `git push` él mismo: recordárselo después de cada merge a master.
 Diciembre 2026: se ordenó el proyecto (duplicados de la cola, scripts viejos, ventana partida en módulos, importador que sincroniza, pruebas).
 
 ## Pendientes anotados
-- Recordar el estado al cerrar: modo, última colección y retomar el tema donde quedó.
-- Búsqueda (Ctrl+F) de artistas, álbumes y temas.
-- Actualizar la biblioteca desde la app (en segundo plano, con progreso).
 - Conservar la identidad de un tema renombrado (artista + álbum + título), para no perder colecciones ni pesos.
 - Caché en disco de las miniaturas de portadas.
 - Estadísticas: cuántas veces sonó cada tema y cuándo fue la última.
-- Subir el repositorio a GitHub (privado) y marcar la versión con `git tag v0.1`.
 - README e instrucciones de instalación (al final del proyecto).

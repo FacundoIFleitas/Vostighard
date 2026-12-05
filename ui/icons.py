@@ -76,6 +76,15 @@ def _draw(name, color, size):
         p.setBrush(Qt.NoBrush)
         p.drawEllipse(QPointF(s * 0.44, s * 0.44), s * 0.22, s * 0.22)
         p.drawLine(QPointF(s * 0.61, s * 0.61), QPointF(s * 0.80, s * 0.80))
+    elif name == "refresh":
+        pen = QPen(color, max(1.4, s * 0.09))
+        pen.setCapStyle(Qt.RoundCap)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawArc(QRectF(s * 0.22, s * 0.22, s * 0.56, s * 0.56), 100 * 16, 280 * 16)
+        p.setPen(Qt.NoPen)
+        p.setBrush(color)
+        _triangle(path, s * 0.44, s * 0.10, s * 0.20, s * 0.24)
     elif name == "volume":
         path.addRect(QRectF(s * 0.16, s * 0.38, s * 0.16, s * 0.24))
         path.moveTo(s * 0.30, s * 0.38)

@@ -5,6 +5,7 @@ from mutagen import File as MutagenFile
 
 from core.scanner import AUDIO_EXTENSIONS, scan
 
+MUSIC_ROOT = "/mnt/general/Musica"
 YEAR_PATTERN = re.compile(r"^(?:[\[\(](\d{4})[^\]\)]*[\]\)]|(\d{4})\s+-)\s*(.*)$")
 
 
@@ -33,9 +34,11 @@ def read_track(path):
     return title, duration
 
 
-def import_library(con, root):
+def import_library(con, root, progress=None):
     """Sync the database with the folder: add new files, re-read changed ones
-    (by mtime) and delete what no longer exists. Safe to repeat."""
+    (by mtime) and delete what no longer exists. Safe to repeat.
+    progress(done, total) is called after each album; it may raise to stop
+    (every album already processed stays committed)."""
     root = Path(root)
     if not root.is_dir():
         raise FileNotFoundError(f"No existe la carpeta de música: {root}")
@@ -87,6 +90,8 @@ def import_library(con, root):
                 result["updated" if path in known else "new"] += 1
         con.commit()
         result["albums"] += 1
+        if progress is not None:
+            progress(result["albums"], len(albums))
 
     # An empty scan usually means the drive is not mounted: deleting would wipe
     # the library and every collection.

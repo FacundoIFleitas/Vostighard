@@ -110,3 +110,24 @@ def test_old_spanish_database_is_migrated(tmp_path):
     assert [t["id"] for t in col.tracks(con, 1)] == [1]
     with pytest.raises(sqlite3.IntegrityError):
         con.execute("INSERT INTO collection_items VALUES (1, 'wrong', 1)")
+
+
+def test_progress_reports_each_album_and_can_stop(con, library):
+    calls = []
+    import_library(con, library, lambda done, total: calls.append((done, total)))
+    total = calls[0][1]
+    assert calls == [(n, total) for n in range(1, total + 1)]
+
+    class Stop(Exception):
+        pass
+
+    def stop_after_first(done, total):
+        raise Stop
+
+    con.execute("DELETE FROM tracks")
+    try:
+        import_library(con, library, stop_after_first)
+    except Stop:
+        pass
+    albums = con.execute("SELECT COUNT(DISTINCT album_id) FROM tracks").fetchone()[0]
+    assert albums == 1

@@ -59,7 +59,7 @@ def window(qapp, tmp_path, audio_root):
     con = connect(db)
     import_library(con, audio_root)
     con.close()
-    w = Window(db_path=db, backup_dir=tmp_path / "backups")
+    w = Window(db_path=db, backup_dir=tmp_path / "backups", music_root=audio_root)
     w.engine.player["ao"] = "null"
     w.cid = col.create(w.con, "Rock")
     col.add(w.con, w.cid, "artist", artist_id(w, "Almendra"))
@@ -260,3 +260,20 @@ def test_search_box_shows_grouped_results_and_plays(window):
     window._run_search()
     assert window.results.topLevelItemCount() == 0
     assert window.search_header.subtitle.text() == "Sin resultados"
+
+
+def test_sync_button_imports_new_album_in_background(window, audio_root):
+    import shutil
+    new_album = audio_root / "Vox Dei" / "[1971] La Biblia"
+    write_tone(new_album / "01 - Genesis.wav", seconds=1)
+    try:
+        window._sync_library()
+        assert not window.btn_sync.isEnabled()
+        assert wait_for(lambda: window.sync is None, timeout=15)
+        assert window.btn_sync.isEnabled()
+        assert window.sync_status.text() == "Listo: 1 nuevo  ·  0 actualizados  ·  0 borrados"
+        names = [window.artist_grid.item(i).text() for i in range(window.artist_grid.count())]
+        assert "Vox Dei" in names
+        assert list((window.backup_dir).glob("vostighard-*.db"))
+    finally:
+        shutil.rmtree(new_album.parent)
