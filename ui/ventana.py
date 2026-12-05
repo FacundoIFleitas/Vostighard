@@ -1,198 +1,27 @@
+"""Ventana principal: panel de colecciones, grilla de artistas y álbumes,
+tabla de temas y árbol de colección. La barra y la cola están en barra.py y cola.py."""
 import sqlite3
 import sys
-import html
 
-try:
-    from player.mpris import Mpris
-except ImportError:
-    Mpris = None
-
-
-from PySide6.QtCore import QObject, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal, QSettings
-from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPixmap, QKeySequence, QShortcut
+from PySide6.QtCore import QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout,
                                QHeaderView, QInputDialog, QLabel, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                QPushButton, QSplitter, QStackedWidget,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QTreeWidget, QTreeWidgetItem,
-                               QComboBox, QSlider, QStyle, QDockWidget, QCheckBox)
+                               QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
+                               QVBoxLayout, QWidget)
 
 from core import colecciones as col
 from core.database import conectar
-from core.portadas import imagen_album, imagen_artista
-from player.motor import Motor
-
-TAM = 180
-FONDO = "#16161A"
-NARANJA = "#D9822B"
-
-ESTILO = f"""
-QMainWindow, QSplitter, QStackedWidget, QWidget#pagina {{ background: {FONDO}; }}
-QLabel {{ color: #E6E1D8; }}
-QLabel#titulo {{ font-size: 20px; font-weight: bold; }}
-QListWidget {{ background: transparent; color: #E6E1D8; border: none; outline: none; }}
-QListWidget#panel {{ background: #1C1C21; }}
-QListWidget::item {{ padding: 6px; }}
-QListWidget::item:hover {{ background: #26262D; }}
-QListWidget::item:selected {{ background: #3A2A1A; color: {NARANJA}; }}
-QPushButton {{ background: #26262D; color: #E6E1D8; border: none; padding: 8px 12px; border-radius: 4px; }}
-QPushButton:hover {{ background: #3A2A1A; color: {NARANJA}; }}
-QTableWidget {{ background: transparent; color: #E6E1D8; border: none; gridline-color: transparent;
-               alternate-background-color: #1A1A1F; selection-background-color: #3A2A1A;
-               selection-color: {NARANJA}; }}
-QHeaderView::section {{ background: {FONDO}; color: #8F8A80; border: none; padding: 6px; }}
-QTreeWidget {{ background: transparent; color: #E6E1D8; border: none; outline: none;
-              alternate-background-color: #1A1A1F; }}
-QTreeWidget::item {{ padding: 4px; }}
-QTreeWidget::item:hover {{ background: #26262D; }}
-QTreeWidget::item:selected {{ background: #3A2A1A; color: {NARANJA}; }}
-QWidget#barra {{ background: #1C1C21; border-top: 1px solid #2A2A30; }}
-QLabel#np_titulo {{ font-size: 14px; font-weight: bold; }}
-QLabel#np_sub, QLabel#tiempo {{ color: #8F8A80; }}
-QPushButton#ctl {{ background: transparent; font-size: 15px; padding: 6px 10px; }}
-QPushButton#play {{ background: {NARANJA}; color: #16161A; font-size: 15px; border-radius: 18px;
-                   min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px; padding: 0; }}
-QPushButton#play:hover {{ background: #E8963F; color: #16161A; }}
-QSlider::groove:horizontal {{ height: 4px; background: #333; border-radius: 2px; }}
-QSlider::sub-page:horizontal {{ background: {NARANJA}; border-radius: 2px; }}
-QSlider::handle:horizontal {{ background: #E6E1D8; width: 12px; margin: -4px 0; border-radius: 6px; }}
-QComboBox {{ background: #26262D; color: #E6E1D8; border: none; padding: 6px 10px; border-radius: 4px; }}
-QComboBox QAbstractItemView {{ background: #1C1C21; color: #E6E1D8;
-                              selection-background-color: #3A2A1A; selection-color: {NARANJA}; }}
-                              
-QDockWidget {{ color: #8F8A80; }}
-QDockWidget::title {{ background: #1C1C21; padding: 8px; }}
-QListWidget#cola {{ background: #1C1C21; }}
-QCheckBox {{ color: #8F8A80; padding: 6px 8px; }}
-QMenu {{ background: #1C1C21; color: #E6E1D8; border: 1px solid #333; }}
-QMenu::item:selected {{ background: #3A2A1A; color: {NARANJA}; }}
-"""
+from ui.barra import BarraMixin
+from ui.cargador import Portadas, _resolver_album, _resolver_artista
+from ui.cola import ColaMixin
+from ui.estilo import ESTILO, NARANJA, TAM, fmt_duracion
+from ui.widgets import PanelLista
 
 
-def fmt_duracion(seg):
-    if not seg:
-        return ""
-    m, s = divmod(int(seg), 60)
-    return f"{m}:{s:02d}"
-
-
-# ---------- carga de portadas en segundo plano ----------
-
-class _Senales(QObject):
-    listo = Signal(str, QImage)
-
-
-class _Tarea(QRunnable):
-    def __init__(self, clave, resolver, senales):
-        super().__init__()
-        self.clave, self.resolver, self.senales = clave, resolver, senales
-
-    def run(self):
-        img = QImage()
-        try:
-            ruta = self.resolver()
-            if ruta:
-                img = QImage(str(ruta))
-                if not img.isNull():
-                    img = img.scaled(TAM, TAM, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                    lienzo = QImage(TAM, TAM, QImage.Format_ARGB32)
-                    lienzo.fill(QColor("#1C1C21"))
-                    p = QPainter(lienzo)
-                    p.drawImage((TAM - img.width()) // 2, (TAM - img.height()) // 2, img)
-                    p.end()
-                    img = lienzo
-        except Exception:
-            img = QImage()
-        self.senales.listo.emit(self.clave, img)
-
-
-class Portadas(QObject):
-    """Busca y carga imágenes en hilos aparte, con caché en memoria."""
-
-    def __init__(self):
-        super().__init__()
-        self.pool = QThreadPool()
-        self.pool.setMaxThreadCount(4)
-        self.cache = {}
-        self.pendientes = {}
-        self.senales = _Senales()
-        self.senales.listo.connect(self._llego)
-
-    def pedir(self, clave, resolver, callback):
-        if clave in self.cache:
-            try:
-                callback(self.cache[clave])
-            except RuntimeError:
-                pass
-            return
-        if clave in self.pendientes:
-            self.pendientes[clave].append(callback)
-            return
-        self.pendientes[clave] = [callback]
-        self.pool.start(_Tarea(clave, resolver, self.senales))
-
-    def _llego(self, clave, imagen):
-        pm = None if imagen.isNull() else QPixmap.fromImage(imagen)
-        self.cache[clave] = pm
-        for cb in self.pendientes.pop(clave, []):
-            try:
-                cb(pm)  # pm es None si no hay imagen
-            except RuntimeError:
-                pass  # el ítem ya no existe (se cambió de vista)
-
-
-def _resolver_artista(fila):
-    r = imagen_artista(fila["ruta"])
-    return r[1] if r and r[0] != "incrustada" else None
-
-
-def _resolver_album(fila):
-    return imagen_album(fila["ruta"])
-
-class PanelLista(QListWidget):
-    """Lista del panel: el clic derecho no cambia la selección (no navega)."""
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.RightButton:
-            fila = self.currentRow()
-            self.blockSignals(True)
-            super().mousePressEvent(e)
-            self.setCurrentRow(fila)
-            self.blockSignals(False)
-            return
-        super().mousePressEvent(e)
-
-class Deslizador(QSlider):
-    """Slider que salta al punto donde se hace clic y se puede arrastrar."""
-
-    soltado = Signal(int)
-
-    def __init__(self, *args):
-        super().__init__(*args)
-        self.arrastrando = False
-
-    def _valor(self, e):
-        return QStyle.sliderValueFromPosition(
-            self.minimum(), self.maximum(), int(e.position().x()), self.width())
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self.arrastrando = True
-            self.setValue(self._valor(e))
-            e.accept()
-
-    def mouseMoveEvent(self, e):
-        if self.arrastrando:
-            self.setValue(self._valor(e))
-
-    def mouseReleaseEvent(self, e):
-        if self.arrastrando:
-            self.arrastrando = False
-            self.soltado.emit(self.value())
-
-# ---------- ventana ----------
-
-class Ventana(QMainWindow):
+class Ventana(BarraMixin, ColaMixin, QMainWindow):
     def __init__(self):
         super().__init__()
         self.con = conectar()
@@ -306,8 +135,6 @@ class Ventana(QMainWindow):
         self._refrescar_panel(0)
         self._mostrar_biblioteca()
 
-    # ----- construcción -----
-
     def _grilla(self):
         g = QListWidget()
         g.setViewMode(QListWidget.IconMode)
@@ -367,8 +194,6 @@ class Ventana(QMainWindow):
         icono = QIcon(pm)
         self._ph[texto] = icono
         return icono
-
-    # ----- panel de colecciones -----
 
     def _id_panel(self):
         it = self.panel.currentItem()
@@ -447,8 +272,6 @@ class Ventana(QMainWindow):
                 else:
                     self._refrescar_panel(abierta)
 
-    # ----- clic derecho: agregar a colección -----
-
     def _menu_agregar(self, grilla, pos, tipo):
         item = grilla.itemAt(pos)
         if item is None:
@@ -487,8 +310,6 @@ class Ventana(QMainWindow):
         self._refrescar_panel(self._id_panel())
         if self.contexto == ("coleccion", cid):
             self._mostrar_coleccion(cid)
-
-    # ----- vistas -----
 
     def _mostrar_biblioteca(self):
         self.contexto = None
@@ -644,174 +465,6 @@ class Ventana(QMainWindow):
             self._refrescar_panel(cid)
             self._mostrar_coleccion(cid)
 
-    # ----- barra de reproducción -----
-
-    def _crear_barra(self):
-        ajustes = QSettings("Vostighard", "Vostighard")
-        self.motor = Motor(self.con)
-        self.cover_id = None
-        self.cover_vacio = QPixmap(60, 60)
-        self.cover_vacio.fill(QColor("#26262D"))
-
-        barra = QWidget()
-        barra.setObjectName("barra")
-        barra.setFixedHeight(88)
-        lay = QHBoxLayout(barra)
-        lay.setContentsMargins(14, 8, 14, 8)
-        lay.setSpacing(16)
-
-        # izquierda: portada y títulos
-        self.np_cover = QLabel()
-        self.np_cover.setFixedSize(60, 60)
-        self.np_cover.setPixmap(self.cover_vacio)
-        self.np_titulo = QLabel("Nada sonando")
-        self.np_titulo.setObjectName("np_titulo")
-        self.np_titulo.setMinimumWidth(1)
-        self.np_sub = QLabel("")
-        self.np_sub.setObjectName("np_sub")
-        self.np_sub.setMinimumWidth(1)
-        textos = QVBoxLayout()
-        textos.addStretch()
-        textos.addWidget(self.np_titulo)
-        textos.addWidget(self.np_sub)
-        textos.addStretch()
-        izq = QWidget()
-        izq.setFixedWidth(330)
-        li = QHBoxLayout(izq)
-        li.setContentsMargins(0, 0, 0, 0)
-        li.addWidget(self.np_cover)
-        li.addLayout(textos)
-        lay.addWidget(izq)
-
-        # centro: controles y progreso
-        self.b_ant = QPushButton("◀◀")
-        self.b_ant.setObjectName("ctl")
-        self.b_play = QPushButton("▶")
-        self.b_play.setObjectName("play")
-        self.b_sig = QPushButton("▶▶")
-        self.b_sig.setObjectName("ctl")
-        controles = QHBoxLayout()
-        controles.addStretch()
-        for b in (self.b_ant, self.b_play, self.b_sig):
-            controles.addWidget(b)
-        controles.addStretch()
-        self.t_actual = QLabel("0:00")
-        self.t_actual.setObjectName("tiempo")
-        self.t_total = QLabel("0:00")
-        self.t_total.setObjectName("tiempo")
-        self.progreso = Deslizador(Qt.Horizontal)
-        self.progreso.setRange(0, 0)
-        fila_prog = QHBoxLayout()
-        fila_prog.addWidget(self.t_actual)
-        fila_prog.addWidget(self.progreso, 1)
-        fila_prog.addWidget(self.t_total)
-        centro = QVBoxLayout()
-        centro.addLayout(controles)
-        centro.addLayout(fila_prog)
-        lay.addLayout(centro, 1)
-
-        # derecha: modo y volumen
-        self.combo_modo = QComboBox()
-        for texto, clave in (("Decaimiento", "decaimiento"),
-                             ("Aleatorio", "aleatorio"),
-                             ("Secuencial", "secuencial")):
-            self.combo_modo.addItem(texto, clave)
-        self.vol = Deslizador(Qt.Horizontal)
-        self.vol.setRange(0, 100)
-        self.vol.setFixedWidth(110)
-        self.vol_txt = QLabel()
-        self.vol_txt.setObjectName("tiempo")
-        self.vol_txt.setFixedWidth(30)
-        fila_vol = QHBoxLayout()
-        fila_vol.addWidget(QLabel("Vol"))
-        fila_vol.addWidget(self.vol)
-        fila_vol.addWidget(self.vol_txt)
-        der = QVBoxLayout()
-        self.b_cola = QPushButton("☰ Cola")
-        self.b_cola.setObjectName("ctl")
-        self.b_cola.setCheckable(True)
-        self.b_cola.setFocusPolicy(Qt.NoFocus)
-        fila_modo = QHBoxLayout()
-        fila_modo.addWidget(self.combo_modo, 1)
-        fila_modo.addWidget(self.b_cola)
-        der.addLayout(fila_modo)
-        der.addLayout(fila_vol)
-        lay.addLayout(der)
-
-        # conexiones
-        self.b_ant.clicked.connect(lambda: self.motor.anterior())
-        self.b_play.clicked.connect(lambda: self.motor.alternar_pausa())
-        self.b_sig.clicked.connect(lambda: self.motor.siguiente())
-        self.combo_modo.currentIndexChanged.connect(
-            lambda _i: self.motor.cambiar_modo(self.combo_modo.currentData()))
-        self.progreso.soltado.connect(self.motor.buscar)
-        self.progreso.valueChanged.connect(self._mover_tiempo)
-        self.motor.tema_cambiado.connect(self._ahora_suena)
-        self.motor.posicion.connect(self._al_posicion)
-        self.motor.pausa.connect(lambda p: self.b_play.setText("▶" if p else "❚❚"))
-        self.motor.detenido.connect(self._nada_suena)
-        self.motor.error.connect(self.np_sub.setText)
-
-        v0 = int(ajustes.value("volumen", 100))
-        self.vol.setValue(v0)
-        self.vol_txt.setText(str(v0))
-        self.motor.volumen(v0)
-        self.vol.valueChanged.connect(self._cambiar_volumen)
-        for w in (self.b_ant, self.b_play, self.b_sig, self.combo_modo):
-            w.setFocusPolicy(Qt.NoFocus)
-        return barra
-
-    def _ahora_suena(self, t):
-        self.np_titulo.setText(t["titulo"])
-        self.np_titulo.setToolTip(t["titulo"])
-        self.np_sub.setText(f"{t['artista']} — {t['album']}")
-        self.b_play.setText("❚❚")
-        self.t_actual.setText("0:00")
-        self.t_total.setText(fmt_duracion(t["duracion"]) or "0:00")
-        if not self.progreso.arrastrando:
-            self.progreso.setRange(0, int(t["duracion"] or 0))
-            self.progreso.setValue(0)
-        aid = t["album_id"]
-        self.cover_id = aid
-        self.np_cover.setPixmap(self.cover_vacio)
-        self.portadas.pedir(
-            f"album:{aid}",
-            lambda: imagen_album(t["album_ruta"]),
-            lambda pm, aid=aid: self._poner_cover(aid, pm),
-        )
-
-    def _poner_cover(self, aid, pm):
-        if aid != self.cover_id:
-            return  # llegó tarde: ya suena otro disco
-        if pm is None:
-            self.np_cover.setPixmap(self.cover_vacio)
-        else:
-            self.np_cover.setPixmap(pm.scaled(60, 60, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-
-    def _nada_suena(self):
-        self.np_titulo.setText("Nada sonando")
-        self.np_sub.setText("")
-        self.np_cover.setPixmap(self.cover_vacio)
-        self.b_play.setText("▶")
-        self.progreso.setRange(0, 0)
-
-    def _al_posicion(self, seg, dur):
-        if self.progreso.arrastrando:
-            return
-        self.progreso.setRange(0, int(dur))
-        self.progreso.setValue(int(seg))
-        self.t_actual.setText(fmt_duracion(seg) or "0:00")
-        self.t_total.setText(fmt_duracion(dur) or "0:00")
-
-    def _mover_tiempo(self, v):
-        if self.progreso.arrastrando:
-            self.t_actual.setText(fmt_duracion(v) or "0:00")
-
-    def _cambiar_volumen(self, v):
-        self.vol_txt.setText(str(v))
-        self.motor.volumen(v)
-        QSettings("Vostighard", "Vostighard").setValue("volumen", v)
-
     def _doble_arbol(self, item, _columna):
         while item.childCount():          # artista/álbum: baja hasta su primer tema
             item = item.child(0)
@@ -827,162 +480,6 @@ class Ventana(QMainWindow):
     def _doble_tabla(self, fila, _columna):
         if 0 <= fila < len(self.filas_tabla):
             self.motor.reproducir(self.filas_tabla[fila], self.filas_tabla, None)
-
-    def _crear_atajos(self):
-        QShortcut(QKeySequence(Qt.Key_Space), self,
-                  activated=lambda: self.motor.alternar_pausa())
-
-        self.mpris = Mpris() if Mpris is not None else None
-        if self.mpris is None:
-            print("Teclas de medios desactivadas: falta 'pip install dbus-next'")
-            return
-        m = self.motor
-        self.mpris.alternar.connect(m.alternar_pausa)
-        self.mpris.pausar.connect(m.pausar)
-        self.mpris.reanudar.connect(m.reanudar)
-        self.mpris.siguiente.connect(lambda: m.siguiente())
-        self.mpris.anterior.connect(lambda: m.anterior())
-        m.tema_cambiado.connect(self.mpris.actualizar_tema)
-        m.pausa.connect(self.mpris.actualizar_pausa)
-        m.detenido.connect(self.mpris.detener)
-
-    def _crear_cola(self):
-        self.cola_filas = []
-        self.cola_estados = []
-        self.dock = QDockWidget("Cola", self)
-        self.dock.setFeatures(QDockWidget.DockWidgetClosable)
-
-        self.lista_cola = QListWidget()
-        self.lista_cola.setObjectName("cola")
-        self.lista_cola.itemDoubleClicked.connect(self._saltar_cola)
-        self.lista_cola.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.lista_cola.customContextMenuRequested.connect(self._menu_cola)
-
-        self.dock.setWidget(self.lista_cola)
-        self.dock.setMinimumWidth(320)
-        self.addDockWidget(Qt.RightDockWidgetArea, self.dock)
-        self.dock.hide()
-
-        self.b_cola.toggled.connect(self.dock.setVisible)
-        self.dock.visibilityChanged.connect(self.b_cola.setChecked)
-        self.dock.visibilityChanged.connect(
-            lambda visible: self._refrescar_cola() if visible else None)
-        self.motor.tema_cambiado.connect(lambda _t: self._refrescar_cola())
-        self.combo_modo.currentIndexChanged.connect(lambda _i: self._refrescar_cola())
-        self.motor.cola_cambiada.connect(self._refrescar_cola)
-
-    ALTO_FILA_COLA = 48
-
-    def _refrescar_cola(self):
-        titulo, filas = self.motor.cola()
-        self.dock.setWindowTitle(titulo)
-        self.cola_filas = [t for t, _e in filas]
-        self.cola_estados = [e for _t, e in filas]
-        self.lista_cola.clear()
-        fila_actual = -1
-        for i, (t, estado) in enumerate(filas):
-            it = QListWidgetItem()
-            if estado == "encabezado":
-                it.setFlags(Qt.NoItemFlags)
-                lbl = QLabel(html.escape(t))
-                lbl.setStyleSheet("color: #8F8A80; font-size: 11px; font-weight: bold; "
-                                  "padding: 8px 8px 0 8px;")
-                lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
-                it.setSizeHint(QSize(0, 30))
-                self.lista_cola.addItem(it)
-                self.lista_cola.setItemWidget(it, lbl)
-                continue
-            it.setToolTip(f"{t['titulo']} — {t['artista']} ({t['album']})")
-            w = self._fila_cola(t, estado)
-            it.setSizeHint(QSize(0, self.ALTO_FILA_COLA))
-            self.lista_cola.addItem(it)
-            self.lista_cola.setItemWidget(it, w)
-            if estado == "actual":
-                fila_actual = i
-        if fila_actual >= 0:
-            self.lista_cola.scrollToItem(self.lista_cola.item(fila_actual))
-
-    def _fila_cola(self, t, estado):
-        color_titulo = NARANJA if estado == "actual" else "#8F8A80" if estado == "pasado" else "#E6E1D8"
-        color_link = "#C9A27A"
-        w = QWidget()
-        w.setContextMenuPolicy(Qt.NoContextMenu)  # el clic derecho llega a la lista
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(8, 4, 8, 4)
-        lay.setSpacing(2)
-
-        titulo = QLabel(html.escape(t["titulo"]))
-        titulo.setStyleSheet(f"color: {color_titulo}; font-size: 13px; font-weight: bold;")
-        titulo.setMinimumWidth(1)  # un título largo no ensancha el panel
-        titulo.setContextMenuPolicy(Qt.NoContextMenu)
-        titulo.setAttribute(Qt.WA_TransparentForMouseEvents)
-
-        sub = QLabel(
-            f'<a href="a:{t["artist_id"]}" style="color:{color_link}; text-decoration:none">'
-            f'{html.escape(t["artista"])}</a>'
-            f' <span style="color:#6E6A62">·</span> '
-            f'<a href="d:{t["album_id"]}" style="color:#8F8A80; text-decoration:none">'
-            f'{html.escape(t["album"])}</a>')
-        sub.setStyleSheet("font-size: 11px;")
-        sub.setTextFormat(Qt.RichText)
-        sub.setMinimumWidth(1)
-        sub.setContextMenuPolicy(Qt.NoContextMenu)
-        sub.linkActivated.connect(self._link_cola)
-
-        lay.addWidget(titulo)
-        lay.addWidget(sub)
-        return w
-
-    def _link_cola(self, enlace):
-        tipo, _, num = enlace.partition(":")
-        if tipo == "a":
-            self._ir_artista(int(num))
-        elif tipo == "d":
-            self._ir_album(int(num))
-
-    def _saltar_cola(self, item):
-        fila = self.lista_cola.row(item)
-        if not 0 <= fila < len(self.cola_filas):
-            return
-        estado = self.cola_estados[fila]
-        if estado == "encabezado":
-            return
-        self.motor.ir_a(self.cola_filas[fila], de_cola=(estado == "cola"))
-
-    def _menu_cola(self, pos):
-        item = self.lista_cola.itemAt(pos)
-        if item is None:
-            return
-        fila = self.lista_cola.row(item)
-        if not 0 <= fila < len(self.cola_filas):
-            return
-        estado = self.cola_estados[fila]
-        if estado == "encabezado":
-            return
-        t = self.cola_filas[fila]
-        menu = QMenu(self)
-        a_play = menu.addAction("▶ Reproducir este tema")
-        a_sig = menu.addAction("⏭ Reproducir a continuación")
-        a_cola = menu.addAction("＋ Agregar a la cola")
-        a_quitar = menu.addAction("Quitar de la cola") if estado == "cola" else None
-        menu.addSeparator()
-        a_artista = menu.addAction("Ir al artista")
-        a_album = menu.addAction("Ir al álbum")
-        elegido = menu.exec(self.lista_cola.viewport().mapToGlobal(pos))
-        if elegido is None:
-            return
-        if elegido is a_play:
-            self.motor.ir_a(t, de_cola=(estado == "cola"))
-        elif elegido is a_sig:
-            self.motor.a_continuacion([t])
-        elif elegido is a_cola:
-            self.motor.agregar_a_cola([t])
-        elif elegido is a_quitar:
-            self.motor.quitar_de_cola(t)
-        elif elegido is a_artista:
-            self._ir_artista(t["artist_id"])
-        elif elegido is a_album:
-            self._ir_album(t["album_id"])
 
     def _temas_de(self, tipo, iid):
         if tipo == "artist":
