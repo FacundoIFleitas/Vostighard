@@ -424,7 +424,6 @@ class Ventana(QMainWindow):
         if elegido is None:
             return
         if elegido is a_play:
-            print("Reproducir colección", cid, nombre)
             self._reproducir_coleccion(cid)
         elif elegido is a_sig or elegido is a_cola:
             self._encolar("coleccion", cid, elegido is a_sig)
@@ -872,16 +871,27 @@ class Ventana(QMainWindow):
         self.combo_modo.currentIndexChanged.connect(lambda _i: self._refrescar_cola())
         self.motor.cola_cambiada.connect(self._refrescar_cola)
 
-
+    ALTO_FILA_COLA = 48
 
     def _refrescar_cola(self):
         titulo, filas = self.motor.cola()
         self.dock.setWindowTitle(titulo)
-        self.cola_filas = [t for t, _estado in filas]
+        self.cola_filas = [t for t, _e in filas]
+        self.cola_estados = [e for _t, e in filas]
         self.lista_cola.clear()
         fila_actual = -1
         for i, (t, estado) in enumerate(filas):
             it = QListWidgetItem()
+            if estado == "encabezado":
+                it.setFlags(Qt.NoItemFlags)
+                lbl = QLabel(html.escape(t))
+                lbl.setStyleSheet("color: #8F8A80; font-size: 11px; font-weight: bold; "
+                                  "padding: 8px 8px 0 8px;")
+                lbl.setAttribute(Qt.WA_TransparentForMouseEvents)
+                it.setSizeHint(QSize(0, 30))
+                self.lista_cola.addItem(it)
+                self.lista_cola.setItemWidget(it, lbl)
+                continue
             it.setToolTip(f"{t['titulo']} — {t['artista']} ({t['album']})")
             w = self._fila_cola(t, estado)
             it.setSizeHint(QSize(0, self.ALTO_FILA_COLA))
@@ -891,8 +901,6 @@ class Ventana(QMainWindow):
                 fila_actual = i
         if fila_actual >= 0:
             self.lista_cola.scrollToItem(self.lista_cola.item(fila_actual))
-
-    ALTO_FILA_COLA = 48
 
     def _fila_cola(self, t, estado):
         color_titulo = NARANJA if estado == "actual" else "#8F8A80" if estado == "pasado" else "#E6E1D8"
@@ -934,8 +942,12 @@ class Ventana(QMainWindow):
 
     def _saltar_cola(self, item):
         fila = self.lista_cola.row(item)
-        if 0 <= fila < len(self.cola_filas):
-            self.motor.ir_a(self.cola_filas[fila])
+        if not 0 <= fila < len(self.cola_filas):
+            return
+        estado = self.cola_estados[fila]
+        if estado == "encabezado":
+            return
+        self.motor.ir_a(self.cola_filas[fila], de_cola=(estado == "cola"))
 
     def _menu_cola(self, pos):
         item = self.lista_cola.itemAt(pos)
@@ -944,21 +956,33 @@ class Ventana(QMainWindow):
         fila = self.lista_cola.row(item)
         if not 0 <= fila < len(self.cola_filas):
             return
+        estado = self.cola_estados[fila]
+        if estado == "encabezado":
+            return
         t = self.cola_filas[fila]
         menu = QMenu(self)
         a_play = menu.addAction("▶ Reproducir este tema")
+        a_sig = menu.addAction("⏭ Reproducir a continuación")
+        a_cola = menu.addAction("＋ Agregar a la cola")
+        a_quitar = menu.addAction("Quitar de la cola") if estado == "cola" else None
         menu.addSeparator()
         a_artista = menu.addAction("Ir al artista")
         a_album = menu.addAction("Ir al álbum")
         elegido = menu.exec(self.lista_cola.viewport().mapToGlobal(pos))
+        if elegido is None:
+            return
         if elegido is a_play:
-            self.motor.ir_a(t)
+            self.motor.ir_a(t, de_cola=(estado == "cola"))
+        elif elegido is a_sig:
+            self.motor.a_continuacion([t])
+        elif elegido is a_cola:
+            self.motor.agregar_a_cola([t])
+        elif elegido is a_quitar:
+            self.motor.quitar_de_cola(t)
         elif elegido is a_artista:
             self._ir_artista(t["artist_id"])
         elif elegido is a_album:
             self._ir_album(t["album_id"])
-
-
 
     def _temas_de(self, tipo, iid):
         if tipo == "artist":
@@ -988,32 +1012,10 @@ class Ventana(QMainWindow):
         if not cid:
             return  # "Biblioteca"
         pool = col.temas_detalle(self.con, cid)
-        print("Temas en la colección:", len(pool))
         if not pool:
             self.np_sub.setText("Esa colección está vacía")
             return
         self.motor.reproducir(None, pool, cid)   # el modo elige el primero
-
-    def _temas_de(self, tipo, iid):
-        if tipo == "artist":
-            return col.temas_de_artista(self.con, iid)
-        if tipo == "album":
-            return col.temas_de_album(self.con, iid)
-        if tipo == "track":
-            t = col.tema_por_id(self.con, iid)
-            return [t] if t else []
-        if tipo == "coleccion":
-            return col.temas_detalle(self.con, iid)
-        return []
-
-    def _encolar(self, tipo, iid, a_continuacion):
-        temas = self._temas_de(tipo, iid)
-        if not temas:
-            return
-        if a_continuacion:
-            self.motor.a_continuacion(temas)
-        else:
-            self.motor.agregar_a_cola(temas)
 
     def _menu_tabla(self, pos):
         item = self.tabla.itemAt(pos)
@@ -1055,6 +1057,8 @@ class Ventana(QMainWindow):
                                       elegido is nueva)
 
     def closeEvent(self, evento):
+        self.portadas.pool.clear()        # descarta las portadas que no empezaron
+        self.portadas.pool.waitForDone()  # y espera las que ya se están cargando
         self.motor.cerrar()
         super().closeEvent(evento)
 

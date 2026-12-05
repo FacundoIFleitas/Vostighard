@@ -1,3 +1,5 @@
+import locale
+
 import mpv
 from PySide6.QtCore import QObject, Signal
 
@@ -40,6 +42,9 @@ class Motor(QObject):
         self._empezo = False
         self._fallos = 0
 
+        # mpv exige el formato numérico "C" (punto decimal). Qt lo cambia al del
+        # sistema (es_ES usa coma) al crear la QApplication, y sin esto mpv se cae.
+        locale.setlocale(locale.LC_NUMERIC, "C")
         self.player = mpv.MPV(vid="no", idle="yes")
         self._fin.connect(self._al_terminar)
         self._pos.connect(self._al_posicion)

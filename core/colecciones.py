@@ -178,3 +178,7 @@ def albumes_de_artista(con, artist_id):
 
 def temas_de_artista(con, artist_id):
     return con.execute(_DETALLE + " WHERE ar.id = ?" + _ORDEN, (artist_id,)).fetchall()
+
+def tema_por_id(con, track_id):
+    """Un tema con artista y álbum, o None si no existe."""
+    return con.execute(_DETALLE + " WHERE t.id = ?", (track_id,)).fetchone()
