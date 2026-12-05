@@ -1,11 +1,12 @@
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from core.covers import album_cover
 from player.audio_output import describe, device_formats, file_format
 from player.engine import Engine
-from ui.style import LINK, format_duration
+from ui.icons import icon
+from ui.style import BACKGROUND, LINK, MUTED, TEXT, format_duration
 from ui.widgets import SeekSlider
 
 try:
@@ -63,13 +64,22 @@ class PlayerBarMixin:
         left_lay.addLayout(texts)
         lay.addWidget(left)
 
-        self.btn_prev = QPushButton("◀◀")
+        self.btn_prev = QPushButton()
         self.btn_prev.setObjectName("ctl")
-        self.btn_play = QPushButton("▶")
+        self.btn_prev.setIcon(icon("previous", TEXT, 20))
+        self.btn_prev.setToolTip("Anterior")
+        self.btn_play = QPushButton()
         self.btn_play.setObjectName("play")
-        self.btn_next = QPushButton("▶▶")
+        self.btn_play.setIconSize(QSize(18, 18))
+        self._show_paused(True)
+        self.btn_next = QPushButton()
         self.btn_next.setObjectName("ctl")
+        self.btn_next.setIcon(icon("next", TEXT, 20))
+        self.btn_next.setToolTip("Siguiente")
+        for b in (self.btn_prev, self.btn_next):
+            b.setIconSize(QSize(20, 20))
         controls = QHBoxLayout()
+        controls.setSpacing(10)
         controls.addStretch()
         for b in (self.btn_prev, self.btn_play, self.btn_next):
             controls.addWidget(b)
@@ -99,7 +109,9 @@ class PlayerBarMixin:
         self.volume_text.setObjectName("time")
         self.volume_text.setFixedWidth(30)
         volume_row = QHBoxLayout()
-        volume_row.addWidget(QLabel("Vol"))
+        volume_icon = QLabel()
+        volume_icon.setPixmap(icon("volume", MUTED, 18).pixmap(18, 18))
+        volume_row.addWidget(volume_icon)
         volume_row.addWidget(self.volume)
         volume_row.addWidget(self.volume_text)
         self.btn_bit_perfect = QPushButton("Bit-perfect")
@@ -108,7 +120,8 @@ class PlayerBarMixin:
         self.btn_bit_perfect.setFocusPolicy(Qt.NoFocus)
         self.btn_bit_perfect.setToolTip(BIT_PERFECT_TIP)
         volume_row.addWidget(self.btn_bit_perfect)
-        self.btn_queue = QPushButton("☰ Cola")
+        self.btn_queue = QPushButton(" Cola")
+        self.btn_queue.setIcon(icon("queue", TEXT, 18))
         self.btn_queue.setObjectName("ctl")
         self.btn_queue.setCheckable(True)
         self.btn_queue.setFocusPolicy(Qt.NoFocus)
@@ -129,7 +142,7 @@ class PlayerBarMixin:
         self.progress.valueChanged.connect(self._on_progress_dragged)
         e.track_changed.connect(self._on_track_changed)
         e.position.connect(self._on_position)
-        e.paused.connect(lambda p: self.btn_play.setText("▶" if p else "❚❚"))
+        e.paused.connect(self._show_paused)
         e.stopped.connect(self._on_stopped)
         e.error.connect(self.np_sub.setText)
 
@@ -148,7 +161,7 @@ class PlayerBarMixin:
         self.np_title.setText(t["title"])
         self.np_title.setToolTip(t["title"])
         self.np_sub.setText(f"{t['artist']} — {t['album']}")
-        self.btn_play.setText("❚❚")
+        self._show_paused(False)
         self.time_now.setText("0:00")
         self.time_total.setText(format_duration(t["duration"]) or "0:00")
         if not self.progress.dragging:
@@ -164,6 +177,10 @@ class PlayerBarMixin:
             lambda: album_cover(t["album_path"]),
             lambda pm, album_id=album_id: self._set_np_cover(album_id, pm),
         )
+
+    def _show_paused(self, paused):
+        self.btn_play.setIcon(icon("play" if paused else "pause", BACKGROUND, 18))
+        self.btn_play.setToolTip("Reproducir" if paused else "Pausa")
 
     def _show_format(self, track_id):
         t = self.engine.current
@@ -199,7 +216,7 @@ class PlayerBarMixin:
         self.np_sub.setText("")
         self.np_format.setText("")
         self.np_cover.setPixmap(self.np_empty)
-        self.btn_play.setText("▶")
+        self._show_paused(True)
         self.progress.setRange(0, 0)
 
     def _on_position(self, seconds, duration):

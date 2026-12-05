@@ -1,11 +1,17 @@
+import html
 import json
 
-from PySide6.QtCore import QMimeData, Qt, Signal
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QAbstractItemView, QListWidget, QSlider, QStyle, QTableWidget, QTreeWidget
+from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QMimeData, QPropertyAnimation, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QListWidget, QPushButton,
+                               QSlider, QStyle, QTableWidget, QTreeWidget, QVBoxLayout, QWidget)
+
+from ui.icons import icon
+from ui.style import BACKGROUND, LINK, TEXT
 
 MIME_TYPE = "application/x-vostighard-items"
 DROP_HIGHLIGHT = "#3A2A1A"
+FADE_MS = 140
 
 
 def encode_items(refs):
@@ -111,7 +117,7 @@ class PanelList(QListWidget):
     def _target(self, pos):
         """(accepted, collection item or None)."""
         it = self.itemAt(pos)
-        if it is not None and it.data(Qt.UserRole) == self.library_id:
+        if it is not None and it.data(Qt.UserRole) in (self.library_id, None):
             return False, None
         return True, it
 
@@ -179,3 +185,103 @@ class SeekSlider(QSlider):
         if self.dragging:
             self.dragging = False
             self.released_at.emit(self.value())
+
+
+def fit_cover(pm, size, background="#0F0F12"):
+    """The whole image inside a size x size square, with dark bands if it isn't square."""
+    out = QPixmap(size, size)
+    out.fill(QColor(background))
+    if pm is not None and not pm.isNull():
+        scaled = pm.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        p = QPainter(out)
+        p.drawPixmap((size - scaled.width()) // 2, (size - scaled.height()) // 2, scaled)
+        p.end()
+    return out
+
+
+class PageHeader(QWidget):
+    """Page title with an optional back button, cover, subtitle (may hold links) and actions."""
+
+    link_activated = Signal(str)
+
+    def __init__(self, cover_size=0, back_text=None):
+        super().__init__()
+        self.cover_size = cover_size
+        self.back = None
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(4, 4, 4, 10)
+        outer.setSpacing(6)
+        if back_text:
+            self.back = QPushButton(back_text)
+            self.back.setObjectName("back")
+            self.back.setCursor(Qt.PointingHandCursor)
+            self.back.setFocusPolicy(Qt.NoFocus)
+            outer.addWidget(self.back, 0, Qt.AlignLeft)
+
+        row = QHBoxLayout()
+        row.setSpacing(18)
+        self.cover = None
+        if cover_size:
+            self.cover = QLabel()
+            self.cover.setFixedSize(cover_size, cover_size)
+            self.set_cover(None)
+            row.addWidget(self.cover)
+        texts = QVBoxLayout()
+        texts.setSpacing(4)
+        texts.addStretch()
+        self.title = QLabel()
+        self.title.setObjectName("title")
+        self.title.setMinimumWidth(1)
+        self.title.setTextFormat(Qt.PlainText)
+        self.subtitle = QLabel()
+        self.subtitle.setObjectName("subtitle")
+        self.subtitle.setTextFormat(Qt.RichText)
+        self.subtitle.linkActivated.connect(self.link_activated)
+        texts.addWidget(self.title)
+        texts.addWidget(self.subtitle)
+        self.actions = QHBoxLayout()
+        self.actions.setSpacing(8)
+        self.actions.setContentsMargins(0, 6, 0, 0)
+        self.actions.addStretch()
+        texts.addLayout(self.actions)
+        texts.addStretch()
+        row.addLayout(texts, 1)
+        outer.addLayout(row)
+
+    def add_action(self, text, icon_name, primary=False):
+        button = QPushButton(text)
+        button.setObjectName("primary" if primary else "secondary")
+        button.setIcon(icon(icon_name, BACKGROUND if primary else TEXT, 16))
+        button.setIconSize(QSize(16, 16))
+        button.setCursor(Qt.PointingHandCursor)
+        button.setFocusPolicy(Qt.NoFocus)
+        self.actions.insertWidget(self.actions.count() - 1, button)
+        return button
+
+    def set_text(self, title, subtitle=""):
+        self.title.setText(title)
+        self.title.setToolTip(title)
+        self.subtitle.setText(subtitle)
+        self.subtitle.setVisible(bool(subtitle))
+
+    def set_cover(self, pm):
+        if self.cover is not None:
+            self.cover.setPixmap(fit_cover(pm, self.cover_size, "#26262D" if pm is None else "#0F0F12"))
+
+
+def link(href, text):
+    return f'<a href="{href}" style="color:{LINK}; text-decoration:none">{html.escape(text)}</a>'
+
+
+def fade_in(widget):
+    """Short fade when a page appears; the effect is removed afterwards so it costs nothing later."""
+    effect = QGraphicsOpacityEffect(widget)
+    effect.setOpacity(0.0)
+    widget.setGraphicsEffect(effect)
+    animation = QPropertyAnimation(effect, b"opacity", effect)
+    animation.setDuration(FADE_MS)
+    animation.setStartValue(0.0)
+    animation.setEndValue(1.0)
+    animation.setEasingCurve(QEasingCurve.OutCubic)
+    animation.finished.connect(lambda: widget.graphicsEffect() is effect and widget.setGraphicsEffect(None))
+    animation.start(QAbstractAnimation.DeleteWhenStopped)

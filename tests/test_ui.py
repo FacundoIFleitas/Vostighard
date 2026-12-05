@@ -137,10 +137,10 @@ def test_excluding_an_album_updates_tree_count_and_engine(window):
     from ui.window import EXCLUDED_ROLE
     window._play_collection(window.cid)
     window._show_collection(window.cid)
-    assert "(8 temas)" in window.collection_title.text()
+    assert window.collection_header.subtitle.text().startswith("8 temas")
     col.exclude(window.con, window.cid, "album", album_id(window, "Almendra II"))
     window._collection_changed(window.cid)
-    assert "(4 temas)" in window.collection_title.text()
+    assert window.collection_header.subtitle.text().startswith("4 temas")
     assert len(window.engine.tracks) == 4
     album_item = window.tree.topLevelItem(0).child(1)
     assert album_item.data(0, EXCLUDED_ROLE) == "self"
@@ -166,7 +166,8 @@ def test_drag_artists_to_a_collection_and_to_empty_space(window, monkeypatch):
     assert {kind for kind, _ in decode_items(mime)} == {"artist"}
 
     assert not drop_on_panel(window, mime, row=0)          # "Biblioteca" rejects drops
-    assert drop_on_panel(window, mime, row=1)              # "Rock"
+    assert not drop_on_panel(window, mime, row=1)          # "COLECCIONES" section label
+    assert drop_on_panel(window, mime, row=2)              # "Rock"
     assert len(col.items(window.con, window.cid)[0]) == 2
 
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("Nueva", True)))
@@ -198,3 +199,18 @@ def test_bit_perfect_fixes_volume_and_restores_it(window):
     assert window.engine.player.volume == 100 and not window.volume.isEnabled()
     window.btn_bit_perfect.setChecked(False)
     assert window.engine.player.volume == 60 and window.volume.value() == 60
+
+
+def test_album_page_header_and_columns(window):
+    window._go_to_album(album_id(window, "Almendra II"))
+    assert window.album_header.title.text() == "Almendra II"
+    assert "4 temas" in window.album_header.subtitle.text()
+    assert window.table.isColumnHidden(2) and window.table.isColumnHidden(3)
+    window.album_header.link_activated.emit("artist")
+    assert window.pages.currentIndex() == 1
+
+
+def test_long_durations_show_hours():
+    from ui.style import format_duration
+    assert format_duration(59) == "0:59"
+    assert format_duration(24471) == "6:47:51"
