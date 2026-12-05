@@ -1,5 +1,5 @@
-# Además hace falta mpv instalado en el sistema: sudo apt install libmpv2
-PySide6>=6.12
+# Además hace falta la biblioteca de mpv del sistema: sudo apt install libmpv2
+PySide6-Essentials>=6.12
 python-mpv>=1.0.8
 mutagen>=1.48
 dbus-next>=0.2.3

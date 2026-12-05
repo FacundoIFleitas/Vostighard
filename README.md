@@ -1,2 +1,187 @@
 # Vostighard
-Gestor de música con colecciones y reproducción por probabilidades.
+
+Gestor y reproductor de música para escritorio (Linux), pensado para bibliotecas grandes ordenadas en carpetas y para escuchar con la mejor calidad posible.
+
+- **Colecciones** al estilo Steam: juntá artistas, discos o temas sueltos en colecciones propias, y excluí los discos o temas que no quieras dentro de un artista.
+- **Aleatorio con decaimiento**: cada tema que suena pierde probabilidad de volver a salir, y la recupera de a poco. Así una colección grande no repite siempre lo mismo.
+- **Calidad**: reproduce con mpv, sin cortes entre temas (*gapless*), con modo **Bit-perfect** y un indicador del formato real que llega a la placa de sonido.
+- **Cola** de reproducción con historial, "Reproducir a continuación" y "Agregar a la cola".
+- **Teclas multimedia** del teclado y control desde el escritorio (MPRIS).
+- Búsqueda, estadísticas de escucha, ecualizador opcional y copias de seguridad automáticas.
+
+## Requisitos
+
+- Linux con escritorio (probado en Ubuntu).
+- Python 3.11 o más nuevo.
+- La biblioteca de mpv del sistema:
+
+```bash
+sudo apt install libmpv2 python3-venv git
+```
+
+## Instalación
+
+1. Descargá el proyecto y entrá a la carpeta:
+
+```bash
+git clone https://github.com/FacundoIFleitas/Vostighard.git
+```
+```bash
+cd Vostighard
+```
+
+2. Creá un entorno virtual de Python (una carpeta `.venv` con las dependencias del proyecto, separadas del resto del sistema) e instalá las dependencias:
+
+```bash
+python3 -m venv .venv
+```
+```bash
+.venv/bin/pip install -r requirements.txt
+```
+
+3. Abrí la app:
+
+```bash
+.venv/bin/python main.py
+```
+
+4. (Opcional) Agregala al menú de aplicaciones, para abrirla como cualquier otro programa y que el escritorio la muestre en los controles multimedia:
+
+```bash
+.venv/bin/python -m tools.install_desktop
+```
+
+## Primer uso: la carpeta de música
+
+La primera vez se abre **Configuración** para que elijas tu carpeta de música; después, Vostighard la lee entera. Espera esta forma:
+
+```
+Música/
+├── Almendra/                      ← cada carpeta es un artista
+│   ├── folder.jpg                 ← imagen del artista (opcional)
+│   ├── [1969] Almendra/           ← cada subcarpeta es un álbum
+│   │   ├── cover.jpg
+│   │   ├── 01 - Muchacha.flac
+│   │   └── ...
+│   └── [1970] Almendra II/
+│       ├── CD 1/                  ← las subcarpetas del álbum (CD 1, CD 2...) son parte del mismo álbum
+│       └── CD 2/
+└── Pescado Rabioso/
+    └── ...
+```
+
+- El año del álbum se toma del nombre de la carpeta: `[1970] Título`, `(1970) Título` o `1970 - Título`.
+- El título de cada tema sale de sus etiquetas; si no tiene, del nombre del archivo.
+- **Imagen del artista**: `folder.jpg` (o `.png`, `.jpeg`, `.webp`) en la carpeta del artista; si no hay, la portada de su primer disco. **Portada del álbum**: una imagen en la carpeta del disco o, si no hay, la que viene dentro de los archivos.
+- Formatos de audio: FLAC, MP3, OGG, Opus, M4A, WAV, APE y WavPack.
+- Los temas sueltos directamente en la carpeta del artista se agrupan en un álbum "(sueltos)".
+- Cada carpeta es un artista distinto: "Pappo" y "Pappo's Blues" se muestran por separado, y nunca se mezclan.
+
+Cuando agregues, cambies o borres música, tocá **Actualizar biblioteca** (abajo a la izquierda), o activá en Configuración "Buscar cambios en la carpeta al abrir la app". Solo se vuelven a leer los archivos que cambiaron. Si renombrás o movés un disco, conserva sus colecciones y estadísticas.
+
+## Cómo se usa
+
+**Biblioteca.** Artistas → discos → temas. Doble clic para entrar o reproducir; los nombres de artista y álbum en naranja claro son enlaces. Clic derecho en cualquier lugar para reproducir, encolar o agregar a una colección.
+
+**Colecciones.** Creá una con **Nueva colección** y llenala arrastrando artistas, discos o temas sobre ella en el panel izquierdo, o desde el clic derecho. Se muestran como árbol desplegable. Dentro de un artista podés quitar discos o temas puntuales: quedan grisados y no suenan, y con clic derecho → "Volver a incluir" vuelven. Doble clic en una colección del panel la reproduce.
+
+**Modos** (selector de la barra inferior):
+- **Decaimiento**: aleatorio, pero cada tema escuchado baja su probabilidad a la mitad y los demás la recuperan de a poco. Ningún tema queda nunca en cero. Cada colección guarda sus propias probabilidades.
+- **Aleatorio**: todos con la misma probabilidad.
+- **Secuencial**: en orden.
+
+Un tema cuenta como **escuchado** si sonó 30 segundos, o la mitad si es más corto.
+
+**Cola.** El botón **Cola** muestra el historial, lo que suena y lo que viene. Lo que agregues con "Reproducir a continuación" o "Agregar a la cola" tiene prioridad sobre el modo.
+
+**Búsqueda.** **Ctrl+F**. Busca en artistas, discos y temas sin importar mayúsculas ni acentos ("charly garcia" encuentra "García"), y cada palabra puede estar en cualquiera de ellos.
+
+**Más escuchados.** En el panel izquierdo; la columna **Escuchas** de cada disco muestra cuántas veces sonó cada tema (pasando el mouse, cuándo fue la última).
+
+**Al cerrar** se recuerdan el modo, la colección abierta y el tema que sonaba: al abrir queda cargado en pausa, en el mismo segundo.
+
+### Atajos
+
+| Tecla | Acción |
+|---|---|
+| Espacio | Reproducir / pausa |
+| Ctrl+F | Buscar |
+| Esc | Limpiar la búsqueda |
+| Ctrl+, | Configuración |
+| Teclas multimedia | Reproducir, pausa, anterior, siguiente |
+
+## Calidad de sonido
+
+- **Gapless**: los discos en vivo o conceptuales suenan sin cortes entre temas.
+- Vostighard **no remuestrea**: cada tema sale con su frecuencia original (44,1 kHz, 48 kHz...).
+- **Bit-perfect** (botón en la barra): deja fijo el volumen de la app en 100, para que la señal llegue sin modificar a la placa. El volumen se maneja desde el sistema o los auriculares.
+- **Indicador de formato** (debajo del título): muestra el formato del archivo y, si el sistema lo está convirtiendo a otra frecuencia antes de la placa, lo avisa.
+- **Ecualizador** (botón **EQ**): 10 bandas con ajustes predefinidos. Viene apagado: ecualizar modifica la señal, así que Bit-perfect lo pone en pausa. Para no saturar, baja el volumen general tanto como la banda más subida.
+
+### Si el indicador avisa que el sistema convierte la frecuencia
+
+Muchas instalaciones de Ubuntu fijan PipeWire en 48 kHz y convierten todo lo demás (los CD son 44,1 kHz). Para que PipeWire use la frecuencia de cada tema, creá el archivo `~/.config/pipewire/pipewire.conf.d/10-frecuencias.conf` con:
+
+```
+context.properties = {
+    default.clock.allowed-rates = [ 44100 48000 88200 96000 ]
+}
+```
+
+Poné solo las frecuencias que tu placa soporte (en placas USB las ves con `cat /proc/asound/card*/stream*`) y reiniciá el audio:
+
+```bash
+systemctl --user restart pipewire pipewire-pulse wireplumber
+```
+
+## Copias de seguridad
+
+Al abrir y cerrar la app (y antes de cada actualización de la biblioteca) se guarda una copia de la base de datos en `~/.local/share/vostighard/backups`; se conservan las 10 últimas. Ahí también se guarda `colecciones.json`, con tus colecciones, exclusiones y probabilidades descritas por ruta de archivo, que sirve aunque haya que rehacer la base desde cero.
+
+Con la app cerrada:
+
+```bash
+.venv/bin/python -m tools.restore_backup
+```
+
+lista las copias, y `.venv/bin/python -m tools.restore_backup 3` restaura la número 3 (antes guarda la base actual, por las dudas).
+
+## Herramientas
+
+Se ejecutan desde la carpeta del proyecto con `.venv/bin/python -m tools.<nombre>`:
+
+| Herramienta | Para qué sirve |
+|---|---|
+| `install_desktop` | Agrega Vostighard al menú de aplicaciones |
+| `restore_backup [n]` | Lista o restaura copias de seguridad |
+| `export_collections [archivo.json]` | Exporta las colecciones a JSON |
+| `import_collections archivo.json` | Recrea colecciones desde un JSON exportado |
+| `audio_check "tema.flac"` | Compara el formato del archivo con el que llega a la placa |
+| `check_covers` | Dice de dónde sale la imagen de cada artista |
+
+También se puede sincronizar la biblioteca sin abrir la app: `.venv/bin/python import_library.py [carpeta]`.
+
+## Dónde guarda las cosas
+
+| Qué | Dónde |
+|---|---|
+| Base de datos | `vostighard.db`, en la carpeta del proyecto |
+| Configuración | `~/.config/Vostighard/Vostighard.conf` |
+| Copias de seguridad | `~/.local/share/vostighard/backups` |
+| Miniaturas de portadas | `~/.cache/vostighard/covers` (se pueden borrar desde Configuración) |
+
+## Para desarrollar
+
+```bash
+.venv/bin/python -m pytest
+```
+
+Las pruebas usan una base temporal y audio generado; no tocan tu biblioteca ni tu configuración, y no hacen sonar nada.
+
+```
+core/     biblioteca: escaneo, importación, base SQLite, colecciones, modos, búsqueda, estadísticas
+player/   reproducción: mpv, orden de reproducción y cola, ecualizador, formato de salida, MPRIS
+ui/       interfaz en PySide6
+tools/    herramientas de línea de comandos
+tests/    pruebas (pytest)
+```
