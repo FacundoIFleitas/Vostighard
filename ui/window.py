@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout,
                                QToolTip, QVBoxLayout, QWidget)
 
 from core import collection as col
-from core.database import connect
+from core.backup import BACKUP_DIR, backup_file, write_export
+from core.database import DB_PATH, connect
 from ui.cover_loader import CoverLoader, resolve_album, resolve_artist
 from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
@@ -48,9 +49,11 @@ def play_icon(size=12):
 
 
 class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
-    def __init__(self):
+    def __init__(self, db_path=DB_PATH, backup_dir=BACKUP_DIR):
         super().__init__()
-        self.con = connect()
+        self.db_path, self.backup_dir = db_path, backup_dir
+        backup_file(db_path, backup_dir)   # before connect() migrates anything
+        self.con = connect(db_path)
         self.covers = CoverLoader()
         self.current_collection = None
         self.back_action = None
@@ -726,6 +729,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
     def closeEvent(self, event):
         self.covers.shutdown()
         self.engine.close()
+        backup_file(self.db_path, self.backup_dir)
+        write_export(self.con, Path(self.backup_dir) / "colecciones.json")
         super().closeEvent(event)
 
 
