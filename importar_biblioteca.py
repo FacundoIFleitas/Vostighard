@@ -11,9 +11,10 @@ RAIZ = "/mnt/general/Musica"
 
 raiz = sys.argv[1] if len(sys.argv) > 1 else RAIZ
 con = conectar()
-n = importar(con, raiz)
+r = importar(con, raiz)
 
-print("Álbumes procesados:", n)
+print(f"Álbumes: {r['albumes']}  |  temas nuevos: {r['nuevos']}, "
+      f"actualizados: {r['actualizados']}, borrados: {r['borrados']}")
 for tabla in ("artists", "albums", "tracks"):
     total = con.execute(f"SELECT COUNT(*) FROM {tabla}").fetchone()[0]
     print(tabla, "->", total)
