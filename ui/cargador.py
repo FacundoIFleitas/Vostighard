@@ -17,17 +17,19 @@ class _Tarea(QRunnable):
     def run(self):
         img = QImage()
         try:
-            ruta = self.resolver()
-            if ruta:
-                img = QImage(str(ruta))
-                if not img.isNull():
-                    img = img.scaled(TAM, TAM, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-                    lienzo = QImage(TAM, TAM, QImage.Format_ARGB32)
-                    lienzo.fill(QColor("#1C1C21"))
-                    p = QPainter(lienzo)
-                    p.drawImage((TAM - img.width()) // 2, (TAM - img.height()) // 2, img)
-                    p.end()
-                    img = lienzo
+            origen = self.resolver()   # ruta de archivo o bytes (imagen incrustada)
+            if isinstance(origen, bytes):
+                img = QImage.fromData(origen)
+            elif origen:
+                img = QImage(str(origen))
+            if not img.isNull():
+                img = img.scaled(TAM, TAM, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                lienzo = QImage(TAM, TAM, QImage.Format_ARGB32)
+                lienzo.fill(QColor("#1C1C21"))
+                p = QPainter(lienzo)
+                p.drawImage((TAM - img.width()) // 2, (TAM - img.height()) // 2, img)
+                p.end()
+                img = lienzo
         except Exception:
             img = QImage()
         self.senales.listo.emit(self.clave, img)
@@ -69,8 +71,7 @@ class Portadas(QObject):
 
 
 def _resolver_artista(fila):
-    r = imagen_artista(fila["ruta"])
-    return r[1] if r and r[0] != "incrustada" else None
+    return imagen_artista(fila["ruta"])
 
 
 def _resolver_album(fila):

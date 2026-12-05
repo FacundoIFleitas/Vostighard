@@ -5,7 +5,7 @@ from mutagen import File as MutagenFile
 from core.scanner import EXTENSIONES
 
 IMAGENES = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
-PREFERIDOS_ARTISTA = ("portada", "cover", "folder", "artista", "artist", "foto", "poster")
+EXT_ARTISTA = {".jpg", ".jpeg", ".png", ".webp"}   # folder.* en la carpeta del artista
 PREFERIDOS_ALBUM = ("portada", "tapa", "front", "cover", "folder", "caratula", "carátula")
 DESCARTADOS = ("contra", "back", "trasera", "interior", "interna", "inside",
                "ficha", "vinilo", "disco", "cd", "booklet", "label")
@@ -44,48 +44,63 @@ def _portada_album(carpeta_album):
     return validas[0] if validas else None
 
 
-def _tiene_arte_incrustado(ruta):
+def arte_incrustado(ruta):
+    """Bytes de la imagen incrustada en un archivo de audio, o None."""
     try:
         f = MutagenFile(ruta)
         if f is None:
-            return False
-        if getattr(f, "pictures", None):          # FLAC
-            return True
-        return bool(f.tags and any(k.startswith("APIC") for k in f.tags.keys()))  # MP3
+            return None
+        if getattr(f, "pictures", None):                       # FLAC, Ogg
+            return f.pictures[0].data
+        if f.tags:
+            for k in f.tags.keys():
+                if k.startswith("APIC"):                         # MP3
+                    return f.tags[k].data
+            if "covr" in f.tags and f.tags["covr"]:              # M4A
+                return bytes(f.tags["covr"][0])
     except Exception:
-        return False
+        pass
+    return None
+
+
+def _primer_arte_incrustado(carpeta):
+    for audio in sorted(Path(carpeta).rglob("*")):
+        if audio.suffix.lower() in EXTENSIONES:
+            datos = arte_incrustado(audio)
+            if datos:
+                return datos
+    return None
 
 
 def imagen_artista(carpeta_artista):
-    """Devuelve (origen, ruta) o None.
+    """Imagen del artista: una ruta de archivo, los bytes de una imagen incrustada, o None.
 
-    origen: 'artista' (imagen en la carpeta del artista), 'album' (portada de un
-    disco) o 'incrustada' (ruta es el archivo de audio que contiene la imagen).
+    Orden: folder.* en la carpeta del artista, la portada del primer álbum que
+    tenga, y por último la imagen incrustada en el audio.
     """
     carpeta = Path(carpeta_artista)
+    for p in _imagenes(carpeta):
+        if p.stem.lower() == "folder" and p.suffix.lower() in EXT_ARTISTA:
+            return p
 
-    propias = _imagenes(carpeta)
-    p = _por_nombre(propias, PREFERIDOS_ARTISTA)
-    if p:
-        return "artista", p
-    if propias:
-        return "artista", propias[0]
-
-    albumes = sorted(d for d in carpeta.iterdir() if d.is_dir())
+    try:
+        albumes = sorted(d for d in carpeta.iterdir() if d.is_dir())
+    except OSError:
+        return None
     for album in albumes:
         p = _portada_album(album)
         if p:
-            return "album", p
-
+            return p
     for album in albumes:
-        for audio in sorted(album.rglob("*")):
-            if audio.suffix.lower() in EXTENSIONES and _tiene_arte_incrustado(audio):
-                return "incrustada", audio
+        datos = _primer_arte_incrustado(album)
+        if datos:
+            return datos
     return None
 
+
 def imagen_album(carpeta_album):
-    """Ruta de la portada de un álbum, o None."""
+    """Portada del álbum: una ruta de archivo, los bytes de una imagen incrustada, o None."""
     try:
-        return _portada_album(carpeta_album)
+        return _portada_album(carpeta_album) or _primer_arte_incrustado(carpeta_album)
     except OSError:
         return None
