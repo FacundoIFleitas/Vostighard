@@ -3,115 +3,109 @@ from pathlib import Path
 
 from mutagen import File as MutagenFile
 
-from core.scanner import escanear, EXTENSIONES
+from core.scanner import AUDIO_EXTENSIONS, scan
 
-PATRON_ANIO = re.compile(r"^(?:[\[\(](\d{4})[^\]\)]*[\]\)]|(\d{4})\s+-)\s*(.*)$")
+YEAR_PATTERN = re.compile(r"^(?:[\[\(](\d{4})[^\]\)]*[\]\)]|(\d{4})\s+-)\s*(.*)$")
 
 
-def separar_anio(nombre):
-    """'[1995] X', '(1995) X' o '1995 - X' -> (1995, 'X'). Sin año -> (None, nombre)."""
-    m = PATRON_ANIO.match(nombre)
+def split_year(name):
+    """'[1995] X', '(1995) X' or '1995 - X' -> (1995, 'X'). No year -> (None, name)."""
+    m = YEAR_PATTERN.match(name)
     if m:
-        return int(m.group(1) or m.group(2)), (m.group(3) or nombre)
-    return None, nombre
+        return int(m.group(1) or m.group(2)), (m.group(3) or name)
+    return None, name
 
 
-def leer_tema(ruta):
-    """Devuelve (título, duración en segundos) usando los tags del archivo."""
-    titulo = Path(ruta).stem
-    duracion = None
+def read_track(path):
+    """(title, duration in seconds) from the file tags; title falls back to the file name."""
+    title = Path(path).stem
+    duration = None
     try:
-        f = MutagenFile(ruta, easy=True)
+        f = MutagenFile(path, easy=True)
         if f is not None:
             if f.info is not None:
-                duracion = f.info.length
-            t = f.get("title")
-            if t:
-                titulo = t[0]
+                duration = f.info.length
+            tag = f.get("title")
+            if tag:
+                title = tag[0]
     except Exception:
-        pass  # archivo raro: nos quedamos con el nombre de archivo
-    return titulo, duracion
+        pass
+    return title, duration
 
 
-def importar(con, raiz):
-    """Sincroniza la base con la carpeta: agrega lo nuevo, relee los tags de los
-    archivos que cambiaron y borra lo que ya no está. Se puede repetir sin duplicar.
+def import_library(con, root):
+    """Sync the database with the folder: add new files, re-read changed ones
+    (by mtime) and delete what no longer exists. Safe to repeat."""
+    root = Path(root)
+    if not root.is_dir():
+        raise FileNotFoundError(f"No existe la carpeta de música: {root}")
 
-    Devuelve un dict con la cantidad de álbumes, temas nuevos, actualizados y borrados.
-    """
-    raiz = Path(raiz)
-    if not raiz.is_dir():
-        raise FileNotFoundError(f"No existe la carpeta de música: {raiz}")
+    known = {row["path"]: row["mtime"] for row in con.execute("SELECT path, mtime FROM tracks")}
+    seen = set()
+    result = {"albums": 0, "new": 0, "updated": 0, "deleted": 0}
 
-    conocidos = {f["ruta"]: f["mtime"] for f in con.execute("SELECT ruta, mtime FROM tracks")}
-    vistos = set()
-    res = {"albumes": 0, "nuevos": 0, "actualizados": 0, "borrados": 0}
-
-    albumes = escanear(raiz)
-    for a in albumes:
-        ruta_artista = a["ruta_artista"]
+    albums = scan(root)
+    for a in albums:
         con.execute(
-            "INSERT OR IGNORE INTO artists (nombre, ruta) VALUES (?, ?)",
-            (a["artista"], ruta_artista),
+            "INSERT OR IGNORE INTO artists (name, path) VALUES (?, ?)",
+            (a["artist"], a["artist_path"]),
         )
         artist_id = con.execute(
-            "SELECT id FROM artists WHERE ruta = ?", (ruta_artista,)
+            "SELECT id FROM artists WHERE path = ?", (a["artist_path"],)
         ).fetchone()["id"]
 
-        anio, titulo = separar_anio(a["album"])
+        year, title = split_year(a["album"])
         con.execute(
-            "INSERT INTO albums (artist_id, titulo, anio, ruta) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(ruta) DO UPDATE SET titulo = excluded.titulo, anio = excluded.anio",
-            (artist_id, titulo, anio, a["ruta"]),
+            "INSERT INTO albums (artist_id, title, year, path) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(path) DO UPDATE SET title = excluded.title, year = excluded.year",
+            (artist_id, title, year, a["path"]),
         )
         album_id = con.execute(
-            "SELECT id FROM albums WHERE ruta = ?", (a["ruta"],)
+            "SELECT id FROM albums WHERE path = ?", (a["path"],)
         ).fetchone()["id"]
 
-        for numero_disco, carpeta in enumerate(sorted(a["discos"]), start=1):
-            archivos = sorted(
-                p for p in Path(carpeta).iterdir()
-                if p.is_file() and p.suffix.lower() in EXTENSIONES
+        for disc, folder in enumerate(sorted(a["discs"]), start=1):
+            files = sorted(
+                p for p in Path(folder).iterdir()
+                if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS
             )
-            for p in archivos:
-                ruta = str(p)
-                vistos.add(ruta)
+            for p in files:
+                path = str(p)
+                seen.add(path)
                 mtime = p.stat().st_mtime
-                if ruta in conocidos and conocidos[ruta] == mtime:
-                    continue  # no cambió: no hace falta releer los tags
-                titulo_tema, duracion = leer_tema(p)
+                if known.get(path) == mtime:
+                    continue
+                track_title, duration = read_track(p)
                 con.execute(
-                    "INSERT INTO tracks (album_id, titulo, ruta, duracion, disco, mtime) "
+                    "INSERT INTO tracks (album_id, title, path, duration, disc, mtime) "
                     "VALUES (?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT(ruta) DO UPDATE SET album_id = excluded.album_id, "
-                    "titulo = excluded.titulo, duracion = excluded.duracion, "
-                    "disco = excluded.disco, mtime = excluded.mtime",
-                    (album_id, titulo_tema, ruta, duracion, numero_disco, mtime),
+                    "ON CONFLICT(path) DO UPDATE SET album_id = excluded.album_id, "
+                    "title = excluded.title, duration = excluded.duration, "
+                    "disc = excluded.disc, mtime = excluded.mtime",
+                    (album_id, track_title, path, duration, disc, mtime),
                 )
-                res["actualizados" if ruta in conocidos else "nuevos"] += 1
+                result["updated" if path in known else "new"] += 1
         con.commit()
-        res["albumes"] += 1
+        result["albums"] += 1
 
-    # Si la carpeta está vacía (por ejemplo, el disco no está montado),
-    # no se borra nada: sería perder la biblioteca y las colecciones.
-    if albumes:
-        res["borrados"] = _borrar_faltantes(con, raiz, vistos)
-    return res
+    # An empty scan usually means the drive is not mounted: deleting would wipe
+    # the library and every collection.
+    if albums:
+        result["deleted"] = _delete_missing(con, root, seen)
+    return result
 
 
-def _borrar_faltantes(con, raiz, vistos):
-    """Borra temas que ya no existen bajo 'raiz', y álbumes y artistas que quedaron vacíos."""
-    prefijo = str(raiz).rstrip("/") + "/"
-    faltan = [(f["id"],) for f in con.execute("SELECT id, ruta FROM tracks")
-              if f["ruta"].startswith(prefijo) and f["ruta"] not in vistos]
-    con.executemany("DELETE FROM tracks WHERE id = ?", faltan)
+def _delete_missing(con, root, seen):
+    prefix = str(root).rstrip("/") + "/"
+    missing = [(row["id"],) for row in con.execute("SELECT id, path FROM tracks")
+               if row["path"].startswith(prefix) and row["path"] not in seen]
+    con.executemany("DELETE FROM tracks WHERE id = ?", missing)
     con.execute("DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)")
     con.execute("DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)")
-    # collection_items no tiene clave foránea a los ítems: se limpia a mano
-    for tipo, tabla in (("artist", "artists"), ("album", "albums"), ("track", "tracks")):
+    for kind, table in (("artist", "artists"), ("album", "albums"), ("track", "tracks")):
         con.execute(
-            f"DELETE FROM collection_items WHERE tipo = ? AND item_id NOT IN (SELECT id FROM {tabla})",
-            (tipo,),
+            f"DELETE FROM collection_items WHERE kind = ? AND item_id NOT IN (SELECT id FROM {table})",
+            (kind,),
         )
     con.commit()
-    return len(faltan)
+    return len(missing)

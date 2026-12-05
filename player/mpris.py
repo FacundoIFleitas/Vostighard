@@ -7,11 +7,11 @@ from dbus_next.service import ServiceInterface, dbus_property, method
 
 from PySide6.QtCore import QObject, Signal
 
-NOMBRE_BUS = "org.mpris.MediaPlayer2.vostighard"
-RUTA = "/org/mpris/MediaPlayer2"
+BUS_NAME = "org.mpris.MediaPlayer2.vostighard"
+OBJECT_PATH = "/org/mpris/MediaPlayer2"
 
 
-class _Raiz(ServiceInterface):
+class _Root(ServiceInterface):
     def __init__(self):
         super().__init__("org.mpris.MediaPlayer2")
 
@@ -52,37 +52,36 @@ class _Raiz(ServiceInterface):
         return ["audio/flac", "audio/mpeg"]
 
 
-class _Reproductor(ServiceInterface):
-    def __init__(self, puente):
+class _Player(ServiceInterface):
+    def __init__(self, bridge):
         super().__init__("org.mpris.MediaPlayer2.Player")
-        self.puente = puente
-        self.estado = "Stopped"
-        self.meta = {"mpris:trackid": Variant("o", "/org/vostighard/ninguno")}
+        self.bridge = bridge
+        self.status = "Stopped"
+        self.meta = {"mpris:trackid": Variant("o", "/org/vostighard/none")}
 
-    # --- órdenes que llegan del escritorio ---
     @method()
     def Next(self):
-        self.puente.siguiente.emit()
+        self.bridge.next.emit()
 
     @method()
     def Previous(self):
-        self.puente.anterior.emit()
+        self.bridge.previous.emit()
 
     @method()
     def Pause(self):
-        self.puente.pausar.emit()
+        self.bridge.pause.emit()
 
     @method()
     def PlayPause(self):
-        self.puente.alternar.emit()
+        self.bridge.toggle.emit()
 
     @method()
     def Stop(self):
-        self.puente.pausar.emit()
+        self.bridge.pause.emit()
 
     @method()
     def Play(self):
-        self.puente.reanudar.emit()
+        self.bridge.play.emit()
 
     @method()
     def Seek(self, offset: "x"):
@@ -96,10 +95,9 @@ class _Reproductor(ServiceInterface):
     def OpenUri(self, uri: "s"):
         pass
 
-    # --- estado que el escritorio lee ---
     @dbus_property(access=PropertyAccess.READ)
     def PlaybackStatus(self) -> "s":
-        return self.estado
+        return self.status
 
     @dbus_property(access=PropertyAccess.READ)
     def Metadata(self) -> "a{sv}":
@@ -149,9 +147,9 @@ class _Reproductor(ServiceInterface):
     def CanControl(self) -> "b":
         return True
 
-    def set_estado(self, estado):
-        self.estado = estado
-        self.emit_properties_changed({"PlaybackStatus": estado})
+    def set_status(self, status):
+        self.status = status
+        self.emit_properties_changed({"PlaybackStatus": status})
 
     def set_meta(self, meta):
         self.meta = meta
@@ -159,56 +157,55 @@ class _Reproductor(ServiceInterface):
 
 
 class Mpris(QObject):
-    """Anuncia Vostighard al escritorio para que las teclas de medios lleguen."""
+    """Publishes Vostighard on D-Bus so media keys and the desktop media control reach it."""
 
-    siguiente = Signal()
-    anterior = Signal()
-    pausar = Signal()
-    reanudar = Signal()
-    alternar = Signal()
+    next = Signal()
+    previous = Signal()
+    pause = Signal()
+    play = Signal()
+    toggle = Signal()
 
     def __init__(self):
         super().__init__()
         self.loop = None
-        self.player = _Reproductor(self)
+        self.player = _Player(self)
         self.error = None
-        threading.Thread(target=self._hilo, daemon=True).start()
+        threading.Thread(target=self._run, daemon=True).start()
 
-    def _hilo(self):
+    def _run(self):
         self.loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self.loop)
         try:
-            self.loop.run_until_complete(self._servir())
-        except Exception as e:  # sin D-Bus o la librería falló: la app sigue igual
+            self.loop.run_until_complete(self._serve())
+        except Exception as e:  # no D-Bus: the app keeps working without media keys
             self.error = e
             print("MPRIS desactivado:", e)
 
-    async def _servir(self):
+    async def _serve(self):
         bus = await MessageBus().connect()
-        bus.export(RUTA, _Raiz())
-        bus.export(RUTA, self.player)
-        await bus.request_name(NOMBRE_BUS)
-        await asyncio.Future()  # queda sirviendo mientras viva la app
+        bus.export(OBJECT_PATH, _Root())
+        bus.export(OBJECT_PATH, self.player)
+        await bus.request_name(BUS_NAME)
+        await asyncio.Future()
 
-    def _en_hilo(self, fn, *args):
+    def _call(self, fn, *args):
         if self.loop is not None and self.error is None:
             self.loop.call_soon_threadsafe(fn, *args)
 
-    # --- llamados desde la ventana ---
-    def actualizar_tema(self, t):
-        dur = int((t["duracion"] or 0) * 1_000_000)
+    def update_track(self, t):
+        length = int((t["duration"] or 0) * 1_000_000)
         meta = {
             "mpris:trackid": Variant("o", f"/org/vostighard/track/{t['id']}"),
-            "mpris:length": Variant("x", dur),
-            "xesam:title": Variant("s", t["titulo"]),
-            "xesam:artist": Variant("as", [t["artista"]]),
+            "mpris:length": Variant("x", length),
+            "xesam:title": Variant("s", t["title"]),
+            "xesam:artist": Variant("as", [t["artist"]]),
             "xesam:album": Variant("s", t["album"]),
         }
-        self._en_hilo(self.player.set_meta, meta)
-        self._en_hilo(self.player.set_estado, "Playing")
+        self._call(self.player.set_meta, meta)
+        self._call(self.player.set_status, "Playing")
 
-    def actualizar_pausa(self, pausado):
-        self._en_hilo(self.player.set_estado, "Paused" if pausado else "Playing")
+    def update_paused(self, paused):
+        self._call(self.player.set_status, "Paused" if paused else "Playing")
 
-    def detener(self):
-        self._en_hilo(self.player.set_estado, "Stopped")
+    def stop(self):
+        self._call(self.player.set_status, "Stopped")

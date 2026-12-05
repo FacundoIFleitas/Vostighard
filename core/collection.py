@@ -1,0 +1,135 @@
+KINDS = ("artist", "album", "track")
+
+_TRACK_DETAIL = """
+    SELECT t.id, t.title, t.path, t.duration,
+           al.id AS album_id, al.title AS album, al.year, al.path AS album_path,
+           ar.id AS artist_id, ar.name AS artist
+    FROM tracks t
+    JOIN albums al ON al.id = t.album_id
+    JOIN artists ar ON ar.id = al.artist_id
+"""
+_TRACK_ORDER = " ORDER BY ar.name COLLATE NOCASE, al.year, al.id, t.disc, t.path"
+
+
+def create(con, name):
+    """Create the collection if needed and return its id."""
+    con.execute("INSERT OR IGNORE INTO collections (name) VALUES (?)", (name,))
+    con.commit()
+    return con.execute("SELECT id FROM collections WHERE name = ?", (name,)).fetchone()["id"]
+
+
+def rename(con, collection_id, name):
+    con.execute("UPDATE collections SET name = ? WHERE id = ?", (name, collection_id))
+    con.commit()
+
+
+def delete(con, collection_id):
+    con.execute("DELETE FROM collections WHERE id = ?", (collection_id,))
+    con.commit()
+
+
+def name_of(con, collection_id):
+    return con.execute("SELECT name FROM collections WHERE id = ?", (collection_id,)).fetchone()["name"]
+
+
+def list_all(con):
+    return con.execute(
+        "SELECT c.id, c.name, COUNT(i.item_id) AS items "
+        "FROM collections c LEFT JOIN collection_items i ON i.collection_id = c.id "
+        "GROUP BY c.id ORDER BY c.name"
+    ).fetchall()
+
+
+def add(con, collection_id, kind, item_id):
+    if kind not in KINDS:
+        raise ValueError(f"invalid kind: {kind}")
+    con.execute(
+        "INSERT OR IGNORE INTO collection_items (collection_id, kind, item_id) VALUES (?, ?, ?)",
+        (collection_id, kind, item_id),
+    )
+    con.commit()
+
+
+def remove(con, collection_id, kind, item_id):
+    con.execute(
+        "DELETE FROM collection_items WHERE collection_id = ? AND kind = ? AND item_id = ?",
+        (collection_id, kind, item_id),
+    )
+    con.commit()
+
+
+def items(con, collection_id):
+    """What was added to the collection, as is: (artists, albums, loose tracks)."""
+    artists = con.execute(
+        "SELECT a.id, a.name FROM collection_items i "
+        "JOIN artists a ON a.id = i.item_id "
+        "WHERE i.collection_id = ? AND i.kind = 'artist' "
+        "ORDER BY a.name COLLATE NOCASE",
+        (collection_id,),
+    ).fetchall()
+    albums = con.execute(
+        "SELECT al.id, al.title, al.year, ar.id AS artist_id, ar.name AS artist "
+        "FROM collection_items i "
+        "JOIN albums al ON al.id = i.item_id "
+        "JOIN artists ar ON ar.id = al.artist_id "
+        "WHERE i.collection_id = ? AND i.kind = 'album' "
+        "ORDER BY ar.name COLLATE NOCASE, al.year, al.title COLLATE NOCASE",
+        (collection_id,),
+    ).fetchall()
+    tracks_ = con.execute(
+        _TRACK_DETAIL
+        + " WHERE t.id IN (SELECT item_id FROM collection_items "
+        "WHERE collection_id = ? AND kind = 'track')"
+        + _TRACK_ORDER,
+        (collection_id,),
+    ).fetchall()
+    return artists, albums, tracks_
+
+
+def tracks(con, collection_id):
+    """Every track in the collection, expanding artists and albums."""
+    return con.execute(
+        _TRACK_DETAIL + """
+        WHERE t.id IN (SELECT item_id FROM collection_items
+                       WHERE collection_id = :c AND kind = 'track')
+           OR t.album_id IN (SELECT item_id FROM collection_items
+                             WHERE collection_id = :c AND kind = 'album')
+           OR al.artist_id IN (SELECT item_id FROM collection_items
+                               WHERE collection_id = :c AND kind = 'artist')
+        """ + _TRACK_ORDER,
+        {"c": collection_id},
+    ).fetchall()
+
+
+def artists(con):
+    return con.execute("SELECT id, name, path FROM artists ORDER BY name COLLATE NOCASE").fetchall()
+
+
+def artist(con, artist_id):
+    return con.execute("SELECT id, name, path FROM artists WHERE id = ?", (artist_id,)).fetchone()
+
+
+def album(con, album_id):
+    return con.execute(
+        "SELECT id, artist_id, title, year, path FROM albums WHERE id = ?", (album_id,)
+    ).fetchone()
+
+
+def albums_of_artist(con, artist_id):
+    return con.execute(
+        "SELECT id, title, year, path FROM albums WHERE artist_id = ? "
+        "ORDER BY year, title COLLATE NOCASE",
+        (artist_id,),
+    ).fetchall()
+
+
+def tracks_of_album(con, album_id):
+    return con.execute(_TRACK_DETAIL + " WHERE al.id = ?" + _TRACK_ORDER, (album_id,)).fetchall()
+
+
+def tracks_of_artist(con, artist_id):
+    return con.execute(_TRACK_DETAIL + " WHERE ar.id = ?" + _TRACK_ORDER, (artist_id,)).fetchall()
+
+
+def track(con, track_id):
+    return con.execute(_TRACK_DETAIL + " WHERE t.id = ?", (track_id,)).fetchone()

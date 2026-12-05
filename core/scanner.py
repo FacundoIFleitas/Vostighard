@@ -1,48 +1,48 @@
 import os
 from pathlib import Path
 
-EXTENSIONES = {".flac", ".mp3", ".ogg", ".opus", ".m4a", ".wav", ".ape", ".wv"}
+AUDIO_EXTENSIONS = {".flac", ".mp3", ".ogg", ".opus", ".m4a", ".wav", ".ape", ".wv"}
+LOOSE_ALBUM = "(sueltos)"
 
 
-def escanear(raiz):
-    """Devuelve los álbumes encontrados bajo la carpeta raíz.
+def scan(root):
+    """Albums found under root.
 
-    Artista = carpeta de primer nivel.
-    Álbum   = carpeta hija directa del artista; todo el audio que tenga
-              adentro (a cualquier profundidad) pertenece a ese álbum.
-    Audio suelto en la carpeta del artista = álbum "(sueltos)".
+    Artist = first-level folder. Album = direct child of the artist; all audio
+    inside it, at any depth, belongs to that album. Audio placed directly in the
+    artist folder goes to a LOOSE_ALBUM album.
     """
-    raiz = Path(raiz)
-    albumes = {}  # ruta del álbum -> datos
+    root = Path(root)
+    albums = {}
 
-    for ruta, subcarpetas, archivos in os.walk(raiz):
-        subcarpetas[:] = sorted(d for d in subcarpetas if not d.startswith("."))
-        temas = [a for a in archivos if Path(a).suffix.lower() in EXTENSIONES]
-        if not temas:
+    for folder, subfolders, files in os.walk(root):
+        subfolders[:] = sorted(d for d in subfolders if not d.startswith("."))
+        audio = [f for f in files if Path(f).suffix.lower() in AUDIO_EXTENSIONS]
+        if not audio:
             continue
 
-        partes = Path(ruta).relative_to(raiz).parts
-        if not partes:
-            continue  # audio suelto en la raíz: se ignora
+        parts = Path(folder).relative_to(root).parts
+        if not parts:
+            continue
 
-        artista = partes[0]
-        ruta_artista = raiz / artista
-        if len(partes) == 1:
-            carpeta_album, nombre_album = ruta_artista, "(sueltos)"
+        artist = parts[0]
+        artist_path = root / artist
+        if len(parts) == 1:
+            album_path, album_name = artist_path, LOOSE_ALBUM
         else:
-            carpeta_album, nombre_album = ruta_artista / partes[1], partes[1]
+            album_path, album_name = artist_path / parts[1], parts[1]
 
-        clave = str(carpeta_album)
-        if clave not in albumes:
-            albumes[clave] = {
-                "artista": artista,
-                "ruta_artista": str(ruta_artista),
-                "album": nombre_album,
-                "ruta": clave,
-                "temas": 0,
-                "discos": [],
+        key = str(album_path)
+        if key not in albums:
+            albums[key] = {
+                "artist": artist,
+                "artist_path": str(artist_path),
+                "album": album_name,
+                "path": key,
+                "tracks": 0,
+                "discs": [],
             }
-        albumes[clave]["temas"] += len(temas)
-        albumes[clave]["discos"].append(ruta)
+        albums[key]["tracks"] += len(audio)
+        albums[key]["discs"].append(folder)
 
-    return sorted(albumes.values(), key=lambda a: a["ruta"])
+    return sorted(albums.values(), key=lambda a: a["path"])

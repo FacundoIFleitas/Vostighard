@@ -2,7 +2,8 @@
 
 Gestor y reproductor de música de escritorio, para Ubuntu, en Python 3.14 con PySide6.
 El usuario (Facundo) está aprendiendo Git: explicar los pasos de Git con calma y en español.
-Todo el código, los comentarios y los textos de la interfaz van en español.
+Las instrucciones y las respuestas son en español.
+El código (nombres de funciones, variables, archivos, columnas de la base) va en inglés, con comentarios en inglés y solo cuando son realmente necesarios. Los textos que ve el usuario en la interfaz siguen en español.
 
 ## Qué hace
 - Escanea una carpeta de música (`/mnt/general/Musica`) y guarda artistas, álbumes y temas en SQLite.
@@ -20,15 +21,15 @@ Todo el código, los comentarios y los textos de la interfaz van en español.
 - Estilo visual: oscuro con naranja apagado (`#D9822B` sobre `#16161A`), nada fluorescente.
 
 ## Estructura
-- `core/`: scanner.py, importer.py (sincroniza: agrega, relee si cambió el mtime, borra lo que falta), database.py (SQLite, migración automática), colecciones.py, modos.py, pesos.py, portadas.py
-- `player/`: motor.py (mpv, historial, cola, pesos), mpris.py (teclas de medios)
-- `ui/`: ventana.py (clase principal: panel, grillas, tabla, árbol), barra.py (BarraMixin: barra de reproducción y atajos), cola.py (ColaMixin: panel de cola), cargador.py (portadas en segundo plano), widgets.py, estilo.py
-- `herramientas/`: diagnósticos, se corren con `python -m herramientas.<nombre>`
-- `tests/`: pruebas con pytest (`python -m pytest`), usan una base temporal
-- `main.py`: arranque. `importar_biblioteca.py [carpeta]`: sincroniza la base. `vostighard.db` se ignora en Git.
+- `core/`: scanner.py, importer.py (sync: adds, re-reads by mtime, deletes missing), database.py (SQLite, automatic migration), collection.py, modes.py, weights.py, covers.py
+- `player/`: engine.py (mpv, history, queue, weights), mpris.py (media keys)
+- `ui/`: window.py (main window: panel, grids, table, tree), player_bar.py (PlayerBarMixin), queue_panel.py (QueuePanelMixin), cover_loader.py, widgets.py, style.py
+- `tools/`: diagnostics, run with `python -m tools.<name>`
+- `tests/`: pytest (`python -m pytest`), uses a temporary database
+- `main.py`: entry point. `import_library.py [folder]`: syncs the database. `vostighard.db` is ignored by Git.
 
 ## Notas técnicas
-- mpv necesita `LC_NUMERIC=C`; Qt lo cambia al crear la QApplication, por eso el Motor lo fija antes de crear mpv (si no, segfault con locale es_ES).
+- mpv necesita `LC_NUMERIC=C`; Qt lo cambia al crear la QApplication, por eso el Engine lo fija antes de crear mpv (si no, segfault con locale es_ES).
 - Las portadas pueden ser una ruta o bytes (imagen incrustada); el cargador acepta las dos.
 
 ## Estado actual

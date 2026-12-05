@@ -1,78 +1,112 @@
 import os
+import sqlite3
 
 import pytest
 
-from core import colecciones as col
-from core.importer import importar, separar_anio
+from core import collection as col
+from core.database import connect
+from core.importer import import_library, split_year
 
 
-@pytest.mark.parametrize("nombre, esperado", [
+@pytest.mark.parametrize("name, expected", [
     ("[1995] Algo", (1995, "Algo")),
     ("(1973) Vol 3", (1973, "Vol 3")),
     ("2006 - Un mañana", (2006, "Un mañana")),
     ("[1982 Remaster] Pubis", (1982, "Pubis")),
     ("Sin año", (None, "Sin año")),
 ])
-def test_separar_anio(nombre, esperado):
-    assert separar_anio(nombre) == esperado
+def test_split_year(name, expected):
+    assert split_year(name) == expected
 
 
-def nombres(con, tabla, campo="nombre"):
-    return sorted(f[0] for f in con.execute(f"SELECT {campo} FROM {tabla}"))
+def names(con, table, column="name"):
+    return sorted(row[0] for row in con.execute(f"SELECT {column} FROM {table}"))
 
 
-def test_estructura_de_la_biblioteca(con, biblioteca):
-    importar(con, biblioteca)
-    # los artistas nunca se fusionan
-    assert nombres(con, "artists") == ["Pappo", "Pappo's Blues", "Spinetta"]
-    assert nombres(con, "albums", "titulo") == ["(sueltos)", "Pappo's Blues Vol 1", "Un mañana", "Vol 3"]
-    # CD1 y CD2 son discos del mismo álbum
-    discos = con.execute(
-        "SELECT t.disco FROM tracks t JOIN albums a ON a.id = t.album_id "
-        "WHERE a.titulo = 'Un mañana' ORDER BY t.disco").fetchall()
-    assert [d[0] for d in discos] == [1, 2]
-    assert con.execute("SELECT COUNT(*) FROM tracks").fetchone()[0] == 6
+def count(con, table):
+    return con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
 
-def test_reimportar_no_duplica_ni_relee(con, biblioteca):
-    importar(con, biblioteca)
-    r = importar(con, biblioteca)
-    assert r["nuevos"] == r["actualizados"] == r["borrados"] == 0
-    assert con.execute("SELECT COUNT(*) FROM tracks").fetchone()[0] == 6
+def test_library_structure(con, library):
+    import_library(con, library)
+    assert names(con, "artists") == ["Pappo", "Pappo's Blues", "Spinetta"]
+    assert names(con, "albums", "title") == ["(sueltos)", "Pappo's Blues Vol 1", "Un mañana", "Vol 3"]
+    discs = con.execute(
+        "SELECT t.disc FROM tracks t JOIN albums a ON a.id = t.album_id "
+        "WHERE a.title = 'Un mañana' ORDER BY t.disc").fetchall()
+    assert [d[0] for d in discs] == [1, 2]
+    assert count(con, "tracks") == 6
 
 
-def test_borra_lo_que_ya_no_esta_y_limpia_colecciones(con, biblioteca):
-    importar(con, biblioteca)
-    cid = col.crear(con, "Prueba")
-    album = con.execute("SELECT id FROM albums WHERE titulo = 'Vol 3'").fetchone()[0]
-    col.agregar(con, cid, "album", album)
-
-    (biblioteca / "Pappo's Blues/(1973) Vol 3/01 - Stratocaster boogie.flac").unlink()
-    r = importar(con, biblioteca)
-
-    assert r["borrados"] == 1
-    assert "Pappo's Blues" not in nombres(con, "artists")    # quedó vacío
-    assert col.items_coleccion(con, cid) == ([], [], [])
+def test_reimport_does_not_duplicate_or_reread(con, library):
+    import_library(con, library)
+    r = import_library(con, library)
+    assert r["new"] == r["updated"] == r["deleted"] == 0
+    assert count(con, "tracks") == 6
 
 
-def test_archivo_modificado_se_relee_sin_cambiar_de_id(con, biblioteca):
-    importar(con, biblioteca)
-    ruta = biblioteca / "Pappo/[1971] Pappo's Blues Vol 1/02 - Hansen.flac"
-    tid = con.execute("SELECT id FROM tracks WHERE ruta = ?", (str(ruta),)).fetchone()[0]
-    os.utime(ruta, (1, 1))   # simula que el archivo cambió
-    r = importar(con, biblioteca)
-    assert r["actualizados"] == 1
-    assert con.execute("SELECT id FROM tracks WHERE ruta = ?", (str(ruta),)).fetchone()[0] == tid
+def test_deletes_missing_files_and_cleans_collections(con, library):
+    import_library(con, library)
+    cid = col.create(con, "Prueba")
+    album_id = con.execute("SELECT id FROM albums WHERE title = 'Vol 3'").fetchone()[0]
+    col.add(con, cid, "album", album_id)
+
+    (library / "Pappo's Blues/(1973) Vol 3/01 - Stratocaster boogie.flac").unlink()
+    r = import_library(con, library)
+
+    assert r["deleted"] == 1
+    assert "Pappo's Blues" not in names(con, "artists")
+    assert col.items(con, cid) == ([], [], [])
 
 
-def test_carpeta_inexistente_da_error(con, tmp_path):
+def test_modified_file_is_reread_keeping_its_id(con, library):
+    import_library(con, library)
+    path = library / "Pappo/[1971] Pappo's Blues Vol 1/02 - Hansen.flac"
+    track_id = con.execute("SELECT id FROM tracks WHERE path = ?", (str(path),)).fetchone()[0]
+    os.utime(path, (1, 1))
+    assert import_library(con, library)["updated"] == 1
+    assert con.execute("SELECT id FROM tracks WHERE path = ?", (str(path),)).fetchone()[0] == track_id
+
+
+def test_missing_folder_raises(con, tmp_path):
     with pytest.raises(FileNotFoundError):
-        importar(con, tmp_path / "no_existe")
+        import_library(con, tmp_path / "missing")
 
 
-def test_carpeta_vacia_no_borra_nada(con, biblioteca, tmp_path):
-    importar(con, biblioteca)
-    vacia = tmp_path / "vacia"
-    vacia.mkdir()
-    importar(con, vacia)
-    assert con.execute("SELECT COUNT(*) FROM tracks").fetchone()[0] == 6
+def test_empty_folder_deletes_nothing(con, library, tmp_path):
+    import_library(con, library)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    import_library(con, empty)
+    assert count(con, "tracks") == 6
+
+
+def test_old_spanish_database_is_migrated(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript("""
+        CREATE TABLE artists (id INTEGER PRIMARY KEY, nombre TEXT NOT NULL, ruta TEXT NOT NULL UNIQUE);
+        CREATE TABLE albums (id INTEGER PRIMARY KEY, artist_id INTEGER NOT NULL REFERENCES artists(id),
+                             titulo TEXT NOT NULL, anio INTEGER, ruta TEXT NOT NULL UNIQUE);
+        CREATE TABLE tracks (id INTEGER PRIMARY KEY, album_id INTEGER NOT NULL REFERENCES albums(id),
+                             titulo TEXT NOT NULL, ruta TEXT NOT NULL UNIQUE, duracion REAL,
+                             disco INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE collections (id INTEGER PRIMARY KEY, nombre TEXT NOT NULL UNIQUE);
+        CREATE TABLE collection_items (
+            collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+            tipo TEXT NOT NULL CHECK (tipo IN ('artist', 'album', 'track')),
+            item_id INTEGER NOT NULL, PRIMARY KEY (collection_id, tipo, item_id));
+        INSERT INTO artists VALUES (1, 'Almendra', '/m/Almendra');
+        INSERT INTO albums VALUES (1, 1, 'Almendra II', 1970, '/m/Almendra/II');
+        INSERT INTO tracks VALUES (1, 1, 'Rutas argentinas', '/m/Almendra/II/01.flac', 200.0, 1);
+        INSERT INTO collections VALUES (1, 'Rock');
+        INSERT INTO collection_items VALUES (1, 'artist', 1);
+    """)
+    old.close()
+
+    con = connect(path)
+    t = col.track(con, 1)
+    assert (t["title"], t["artist"], t["album"], t["year"]) == ("Rutas argentinas", "Almendra", "Almendra II", 1970)
+    assert [t["id"] for t in col.tracks(con, 1)] == [1]
+    with pytest.raises(sqlite3.IntegrityError):
+        con.execute("INSERT INTO collection_items VALUES (1, 'wrong', 1)")

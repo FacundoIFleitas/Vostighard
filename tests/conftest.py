@@ -3,24 +3,21 @@ from pathlib import Path
 
 import pytest
 
-# Para que las pruebas encuentren los paquetes core/, player/, ui/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.database import conectar  # noqa: E402
+from core.database import connect  # noqa: E402
 
 
 @pytest.fixture
 def con(tmp_path):
-    """Una base vacía, nueva para cada prueba (nunca toca vostighard.db)."""
-    return conectar(tmp_path / "prueba.db")
+    return connect(tmp_path / "test.db")
 
 
 @pytest.fixture
-def biblioteca(tmp_path):
-    """Una carpeta de música falsa. Los archivos no son audio de verdad:
-    el importador usa el nombre del archivo como título."""
-    raiz = tmp_path / "Musica"
-    archivos = [
+def library(tmp_path):
+    """Fake music folder. Files are empty, so the importer uses file names as titles."""
+    root = tmp_path / "Musica"
+    files = [
         "Pappo/[1971] Pappo's Blues Vol 1/01 - Algo ha cambiado.flac",
         "Pappo/[1971] Pappo's Blues Vol 1/02 - Hansen.flac",
         "Pappo's Blues/(1973) Vol 3/01 - Stratocaster boogie.flac",
@@ -29,8 +26,8 @@ def biblioteca(tmp_path):
         "Spinetta/suelto.mp3",
         "Spinetta/Sin año/tapa.jpg",
     ]
-    for a in archivos:
-        p = raiz / a
+    for f in files:
+        p = root / f
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(b"")
-    return raiz
+    return root

@@ -1,0 +1,565 @@
+import sqlite3
+import sys
+
+from PySide6.QtCore import QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QHBoxLayout,
+                               QHeaderView, QInputDialog, QLabel, QListWidget,
+                               QListWidgetItem, QMainWindow, QMenu, QMessageBox,
+                               QPushButton, QSplitter, QStackedWidget,
+                               QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem,
+                               QVBoxLayout, QWidget)
+
+from core import collection as col
+from core.database import connect
+from ui.cover_loader import CoverLoader, resolve_album, resolve_artist
+from ui.player_bar import PlayerBarMixin
+from ui.queue_panel import QueuePanelMixin
+from ui.style import COVER_SIZE, LINK, ORANGE, STYLESHEET, format_duration
+from ui.widgets import PanelList
+
+LIBRARY = 0   # panel row id of "Biblioteca"
+PAGE_ARTISTS, PAGE_ALBUMS, PAGE_TRACKS, PAGE_COLLECTION = range(4)
+
+
+def album_label(title, year):
+    return f"{year} · {title}" if year else title
+
+
+class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.con = connect()
+        self.covers = CoverLoader()
+        self.current_collection = None
+        self.back_action = None
+        self.table_rows = []
+        self._placeholders = {}
+
+        empty = QPixmap(COVER_SIZE, COVER_SIZE)
+        empty.fill(QColor("#26262D"))
+        self.empty_icon = QIcon(empty)
+
+        self.panel = PanelList()
+        self.panel.setObjectName("panel")
+        self.panel.itemDoubleClicked.connect(lambda it: self._play_collection(it.data(Qt.UserRole)))
+        self.panel.currentItemChanged.connect(self._on_panel_changed)
+        self.panel.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.panel.customContextMenuRequested.connect(self._collection_menu)
+        btn_new = QPushButton("+ Nueva colección")
+        btn_new.clicked.connect(self._new_collection)
+        left = QWidget()
+        left.setMinimumWidth(190)
+        left.setMaximumWidth(280)
+        lay = QVBoxLayout(left)
+        lay.setContentsMargins(0, 0, 0, 8)
+        lay.addWidget(self.panel)
+        lay.addWidget(btn_new)
+
+        self.artist_grid = self._grid()
+        self.artist_grid.itemDoubleClicked.connect(lambda it: self._go_to_artist(it.data(Qt.UserRole)))
+        self.artist_grid.customContextMenuRequested.connect(
+            lambda pos: self._grid_menu(self.artist_grid, pos, "artist"))
+        page_artists = self._page(QLabel("Artistas"), None, self.artist_grid)
+
+        self.artist_title = QLabel()
+        btn_library = QPushButton("← Biblioteca")
+        btn_library.clicked.connect(self._show_library)
+        self.album_grid = self._grid()
+        self.album_grid.itemDoubleClicked.connect(lambda it: self._show_album(it.data(Qt.UserRole)))
+        self.album_grid.customContextMenuRequested.connect(
+            lambda pos: self._grid_menu(self.album_grid, pos, "album"))
+        page_albums = self._page(self.artist_title, btn_library, self.album_grid)
+
+        self.tracks_title = QLabel()
+        self.btn_back = QPushButton("← Volver")
+        self.btn_back.clicked.connect(lambda: self.back_action and self.back_action())
+        self.table = QTableWidget(0, 5)
+        self.table.setHorizontalHeaderLabels(["#", "Título", "Artista", "Álbum", "Duración"])
+        self.table.verticalHeader().hide()
+        self.table.setShowGrid(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        # Deferred so the click finishes before the view changes under the mouse.
+        self.table.cellClicked.connect(lambda r, c: QTimer.singleShot(0, lambda: self._table_clicked(r, c)))
+        self.table.cellDoubleClicked.connect(self._table_double_clicked)
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._table_menu)
+        header = self.table.horizontalHeader()
+        for column, mode in enumerate((QHeaderView.ResizeToContents, QHeaderView.Stretch,
+                                       QHeaderView.Stretch, QHeaderView.Stretch,
+                                       QHeaderView.ResizeToContents)):
+            header.setSectionResizeMode(column, mode)
+        page_tracks = self._page(self.tracks_title, self.btn_back, self.table)
+
+        self.collection_title = QLabel()
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Título", "Artista", "Álbum", "Duración"])
+        self.tree.setAlternatingRowColors(True)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self._tree_menu)
+        self.tree.itemClicked.connect(lambda it, c: QTimer.singleShot(0, lambda: self._tree_clicked(it, c)))
+        self.tree.setExpandsOnDoubleClick(False)
+        self.tree.itemDoubleClicked.connect(self._tree_double_clicked)
+        tree_header = self.tree.header()
+        for column, mode in enumerate((QHeaderView.Stretch, QHeaderView.Stretch,
+                                       QHeaderView.Stretch, QHeaderView.ResizeToContents)):
+            tree_header.setSectionResizeMode(column, mode)
+        page_collection = self._page(self.collection_title, None, self.tree)
+
+        self.pages = QStackedWidget()
+        for page in (page_artists, page_albums, page_tracks, page_collection):
+            self.pages.addWidget(page)
+
+        split = QSplitter()
+        split.addWidget(left)
+        split.addWidget(self.pages)
+        split.setStretchFactor(1, 1)
+        central = QWidget()
+        v = QVBoxLayout(central)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        v.addWidget(split, 1)
+        v.addWidget(self._build_player_bar())
+        self._build_shortcuts()
+        self._build_queue_panel()
+        self.setCentralWidget(central)
+        self.setWindowTitle("Vostighard")
+        self.resize(1280, 780)
+
+        self._refresh_panel(LIBRARY)
+        self._show_library()
+
+    def _grid(self):
+        g = QListWidget()
+        g.setViewMode(QListWidget.IconMode)
+        g.setIconSize(QSize(COVER_SIZE, COVER_SIZE))
+        g.setGridSize(QSize(COVER_SIZE + 28, COVER_SIZE + 84))
+        g.setResizeMode(QListWidget.Adjust)
+        g.setMovement(QListWidget.Static)
+        g.setUniformItemSizes(True)
+        g.setWordWrap(True)
+        g.setContextMenuPolicy(Qt.CustomContextMenu)
+        return g
+
+    def _page(self, title, button, content):
+        w = QWidget()
+        w.setObjectName("page")
+        lay = QVBoxLayout(w)
+        top = QHBoxLayout()
+        title.setObjectName("title")
+        if button:
+            top.addWidget(button)
+        top.addWidget(title)
+        top.addStretch()
+        lay.addLayout(top)
+        lay.addWidget(content)
+        return w
+
+    def _fill_grid(self, grid, rows, kind, text, resolve):
+        grid.clear()
+        for row in rows:
+            label = text(row)
+            it = QListWidgetItem(self.empty_icon, label)
+            it.setData(Qt.UserRole, row["id"])
+            it.setToolTip(label)
+            grid.addItem(it)
+            self.covers.request(
+                f"{kind}:{row['id']}",
+                lambda row=row: resolve(row),
+                lambda pm, it=it, label=label: it.setIcon(
+                    QIcon(pm) if pm is not None else self._placeholder(label)),
+            )
+
+    def _placeholder(self, text):
+        """Square with the name, for items without an image."""
+        if text in self._placeholders:
+            return self._placeholders[text]
+        tones = ["#2A2420", "#242A2A", "#262230", "#2A2226", "#222A22", "#2A2A22"]
+        pm = QPixmap(COVER_SIZE, COVER_SIZE)
+        pm.fill(QColor(tones[sum(map(ord, text)) % len(tones)]))
+        p = QPainter(pm)
+        font = QFont()
+        font.setPointSize(15)
+        font.setBold(True)
+        p.setFont(font)
+        p.setPen(QColor(ORANGE))
+        p.drawText(QRect(12, 12, COVER_SIZE - 24, COVER_SIZE - 24), Qt.AlignCenter | Qt.TextWordWrap, text)
+        p.end()
+        icon = QIcon(pm)
+        self._placeholders[text] = icon
+        return icon
+
+    # ----- collections panel -----
+
+    def _panel_id(self):
+        it = self.panel.currentItem()
+        return it.data(Qt.UserRole) if it else LIBRARY
+
+    def _refresh_panel(self, selected_id):
+        self.panel.blockSignals(True)
+        self.panel.clear()
+        library = QListWidgetItem("Biblioteca")
+        library.setData(Qt.UserRole, LIBRARY)
+        self.panel.addItem(library)
+        for c in col.list_all(self.con):
+            it = QListWidgetItem(c["name"])
+            it.setData(Qt.UserRole, c["id"])
+            self.panel.addItem(it)
+        for i in range(self.panel.count()):
+            if self.panel.item(i).data(Qt.UserRole) == selected_id:
+                self.panel.setCurrentRow(i)
+        self.panel.blockSignals(False)
+
+    def _select_library_row(self):
+        self.panel.blockSignals(True)
+        self.panel.setCurrentRow(0)
+        self.panel.blockSignals(False)
+
+    def _on_panel_changed(self, current, _previous):
+        if current is None:
+            return
+        cid = current.data(Qt.UserRole)
+        if cid == LIBRARY:
+            self._show_library()
+        else:
+            self._show_collection(cid)
+
+    def _new_collection(self):
+        name, ok = QInputDialog.getText(self, "Nueva colección", "Nombre:")
+        name = name.strip()
+        if not ok or not name:
+            return None
+        cid = col.create(self.con, name)
+        self._refresh_panel(self._panel_id())
+        return cid
+
+    def _collection_menu(self, pos):
+        it = self.panel.itemAt(pos)
+        if it is None or it.data(Qt.UserRole) == LIBRARY:
+            return
+        cid = it.data(Qt.UserRole)
+        name = it.text()
+        menu = QMenu(self)
+        a_play = menu.addAction("▶ Reproducir")
+        a_next = menu.addAction("⏭ Reproducir a continuación")
+        a_queue = menu.addAction("＋ Agregar a la cola")
+        menu.addSeparator()
+        a_rename = menu.addAction("Renombrar...")
+        a_delete = menu.addAction("Borrar")
+        chosen = menu.exec(self.panel.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
+        if chosen is a_play:
+            self._play_collection(cid)
+        elif chosen in (a_next, a_queue):
+            self._enqueue("collection", cid, chosen is a_next)
+        elif chosen is a_rename:
+            new_name, ok = QInputDialog.getText(self, "Renombrar", "Nuevo nombre:", text=name)
+            new_name = new_name.strip()
+            if ok and new_name:
+                try:
+                    col.rename(self.con, cid, new_name)
+                except sqlite3.IntegrityError:
+                    QMessageBox.warning(self, "Vostighard", "Ya existe una colección con ese nombre.")
+                self._refresh_panel(self._panel_id())
+        elif chosen is a_delete:
+            if QMessageBox.question(self, "Borrar", f"¿Borrar la colección '{name}'?") == QMessageBox.Yes:
+                shown = self._panel_id()
+                col.delete(self.con, cid)
+                if shown == cid:
+                    self._refresh_panel(LIBRARY)
+                    self._show_library()
+                else:
+                    self._refresh_panel(shown)
+
+    def _add_to_collection_menu(self, menu):
+        sub = menu.addMenu("Agregar a colección")
+        for c in col.list_all(self.con):
+            sub.addAction(c["name"]).setData(c["id"])
+        sub.addSeparator()
+        sub.addAction("Nueva colección...").setData("new")
+        return sub
+
+    def _add_to_collection(self, kind, item_id, cid):
+        if cid == "new":
+            cid = self._new_collection()
+        if cid is None:
+            return
+        col.add(self.con, cid, kind, item_id)
+        self._refresh_panel(self._panel_id())
+        if self.current_collection == cid and self.pages.currentIndex() == PAGE_COLLECTION:
+            self._show_collection(cid)
+
+    # ----- library views -----
+
+    def _show_library(self):
+        self.current_collection = None
+        self._fill_grid(self.artist_grid, col.artists(self.con), "artist",
+                        lambda row: row["name"], resolve_artist)
+        self.pages.setCurrentIndex(PAGE_ARTISTS)
+
+    def _go_to_artist(self, artist_id):
+        artist = col.artist(self.con, artist_id)
+        self._select_library_row()
+        self.current_collection = None
+        self.artist_title.setText(artist["name"])
+        self._fill_grid(self.album_grid, col.albums_of_artist(self.con, artist_id), "album",
+                        lambda row: album_label(row["title"], row["year"]), resolve_album)
+        self.pages.setCurrentIndex(PAGE_ALBUMS)
+
+    def _show_album(self, album_id):
+        album = col.album(self.con, album_id)
+        artist = col.artist(self.con, album["artist_id"])
+        self.current_collection = None
+        self._show_tracks(f"{artist['name']} — {album['title']}",
+                          col.tracks_of_album(self.con, album_id),
+                          lambda: self.pages.setCurrentIndex(PAGE_ALBUMS), "← Álbumes")
+
+    def _go_to_album(self, album_id):
+        self._go_to_artist(col.album(self.con, album_id)["artist_id"])
+        self._show_album(album_id)
+
+    def _show_tracks(self, title, rows, back_action, back_text):
+        self.table_rows = list(rows)
+        self.tracks_title.setText(title)
+        self.back_action = back_action
+        self.btn_back.setVisible(back_action is not None)
+        self.btn_back.setText(back_text)
+        self.table.setRowCount(len(rows))
+        for i, t in enumerate(rows):
+            values = [str(i + 1), t["title"], t["artist"], t["album"], format_duration(t["duration"])]
+            for j, value in enumerate(values):
+                cell = QTableWidgetItem(value)
+                if j == 2:
+                    cell.setData(Qt.UserRole, t["artist_id"])
+                    cell.setForeground(QColor(LINK))
+                elif j == 3:
+                    cell.setData(Qt.UserRole, t["album_id"])
+                    cell.setForeground(QColor(LINK))
+                self.table.setItem(i, j, cell)
+        self.pages.setCurrentIndex(PAGE_TRACKS)
+
+    def _table_clicked(self, row, column):
+        if column not in (2, 3):
+            return
+        item = self.table.item(row, column)
+        target = item.data(Qt.UserRole) if item else None
+        if target is None:
+            return
+        if column == 2:
+            self._go_to_artist(target)
+        else:
+            self._go_to_album(target)
+
+    def _table_double_clicked(self, row, _column):
+        if 0 <= row < len(self.table_rows):
+            self.engine.play(self.table_rows[row], self.table_rows)
+
+    def _table_menu(self, pos):
+        item = self.table.itemAt(pos)
+        if item is None or not 0 <= item.row() < len(self.table_rows):
+            return
+        t = self.table_rows[item.row()]
+        menu = QMenu(self)
+        a_play = menu.addAction("▶ Reproducir este tema")
+        a_next = menu.addAction("⏭ Reproducir a continuación")
+        a_queue = menu.addAction("＋ Agregar a la cola")
+        menu.addSeparator()
+        add_menu = self._add_to_collection_menu(menu)
+        menu.addSeparator()
+        a_artist = menu.addAction("Ir al artista")
+        a_album = menu.addAction("Ir al álbum")
+        chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
+        if chosen is a_play:
+            self.engine.play(t, self.table_rows)
+        elif chosen is a_next:
+            self.engine.play_next([t])
+        elif chosen is a_queue:
+            self.engine.enqueue([t])
+        elif chosen is a_artist:
+            self._go_to_artist(t["artist_id"])
+        elif chosen is a_album:
+            self._go_to_album(t["album_id"])
+        elif chosen in add_menu.actions():
+            self._add_to_collection("track", t["id"], chosen.data())
+
+    def _grid_menu(self, grid, pos, kind):
+        item = grid.itemAt(pos)
+        if item is None:
+            return
+        item_id = item.data(Qt.UserRole)
+        menu = QMenu(self)
+        a_play = menu.addAction("▶ Reproducir ahora")
+        a_next = menu.addAction("⏭ Reproducir a continuación")
+        a_queue = menu.addAction("＋ Agregar a la cola")
+        menu.addSeparator()
+        add_menu = self._add_to_collection_menu(menu)
+        chosen = menu.exec(grid.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
+        if chosen is a_play:
+            pool = self._tracks_of(kind, item_id)
+            if pool:
+                self.engine.play(pool[0], pool)
+        elif chosen in (a_next, a_queue):
+            self._enqueue(kind, item_id, chosen is a_next)
+        elif chosen in add_menu.actions():
+            self._add_to_collection(kind, item_id, chosen.data())
+
+    # ----- collection view -----
+
+    def _show_collection(self, cid):
+        self.current_collection = cid
+        count = len(col.tracks(self.con, cid))
+        self.collection_title.setText(f"{col.name_of(self.con, cid)}  ({count} temas)")
+
+        artists, albums, tracks = col.items(self.con, cid)
+        self.tree.clear()
+
+        for a in artists:
+            artist_albums = col.albums_of_artist(self.con, a["id"])
+            it = QTreeWidgetItem([a["name"], "", f"{len(artist_albums)} álbumes", ""])
+            it.setData(0, Qt.UserRole, ("artist", a["id"], True))
+            total = 0
+            for al in artist_albums:
+                child, seconds = self._album_tree_item(al["id"], a["id"], a["name"], al["title"], al["year"])
+                it.addChild(child)
+                total += seconds
+            it.setText(3, format_duration(total))
+            self.tree.addTopLevelItem(it)
+
+        for al in albums:
+            it, _seconds = self._album_tree_item(
+                al["id"], al["artist_id"], al["artist"], al["title"], al["year"], top=True)
+            self.tree.addTopLevelItem(it)
+
+        for t in tracks:
+            self.tree.addTopLevelItem(self._track_tree_item(t, top=True))
+
+        self.pages.setCurrentIndex(PAGE_COLLECTION)
+
+    def _track_tree_item(self, t, top=False):
+        it = QTreeWidgetItem([t["title"], t["artist"], t["album"], format_duration(t["duration"])])
+        it.setData(0, Qt.UserRole, ("track", t["id"], top))
+        it.setData(1, Qt.UserRole, t["artist_id"])
+        it.setData(2, Qt.UserRole, t["album_id"])
+        it.setForeground(1, QColor(LINK))
+        it.setForeground(2, QColor(LINK))
+        return it
+
+    def _album_tree_item(self, album_id, artist_id, artist, title, year, top=False):
+        tracks = col.tracks_of_album(self.con, album_id)
+        seconds = sum(t["duration"] or 0 for t in tracks)
+        it = QTreeWidgetItem([album_label(title, year), artist, f"{len(tracks)} temas", format_duration(seconds)])
+        it.setData(0, Qt.UserRole, ("album", album_id, top))
+        it.setData(1, Qt.UserRole, artist_id)
+        it.setForeground(1, QColor(LINK))
+        for t in tracks:
+            it.addChild(self._track_tree_item(t))
+        return it, seconds
+
+    def _tree_clicked(self, item, column):
+        if column not in (1, 2):
+            return
+        target = item.data(column, Qt.UserRole)
+        if target is None:
+            return
+        if column == 1:
+            self._go_to_artist(target)
+        else:
+            self._go_to_album(target)
+
+    def _tree_double_clicked(self, item, _column):
+        while item.childCount():
+            item = item.child(0)
+        kind, track_id, _top = item.data(0, Qt.UserRole)
+        if kind != "track":
+            return
+        cid = self.current_collection
+        pool = col.tracks(self.con, cid)
+        track = next((t for t in pool if t["id"] == track_id), None)
+        if track is not None:
+            self.engine.play(track, pool, cid)
+
+    def _tree_menu(self, pos):
+        item = self.tree.itemAt(pos)
+        if item is None:
+            return
+        kind, item_id, is_top = item.data(0, Qt.UserRole)
+        if kind == "artist":
+            artist_id, album_id = item_id, None
+        elif kind == "album":
+            artist_id, album_id = item.data(1, Qt.UserRole), item_id
+        else:
+            artist_id, album_id = item.data(1, Qt.UserRole), item.data(2, Qt.UserRole)
+
+        menu = QMenu(self)
+        a_artist = menu.addAction("Ir al artista")
+        a_album = menu.addAction("Ir al álbum") if album_id is not None else None
+        a_remove = None
+        if is_top:
+            menu.addSeparator()
+            a_remove = menu.addAction("Quitar de la colección")
+
+        chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
+        if chosen is None:
+            return
+        if chosen is a_artist:
+            self._go_to_artist(artist_id)
+        elif chosen is a_album:
+            self._go_to_album(album_id)
+        elif chosen is a_remove:
+            cid = self.current_collection
+            col.remove(self.con, cid, kind, item_id)
+            self._refresh_panel(cid)
+            self._show_collection(cid)
+
+    # ----- playback helpers -----
+
+    def _tracks_of(self, kind, item_id):
+        if kind == "artist":
+            return col.tracks_of_artist(self.con, item_id)
+        if kind == "album":
+            return col.tracks_of_album(self.con, item_id)
+        if kind == "track":
+            t = col.track(self.con, item_id)
+            return [t] if t else []
+        if kind == "collection":
+            return col.tracks(self.con, item_id)
+        return []
+
+    def _enqueue(self, kind, item_id, play_next):
+        tracks = self._tracks_of(kind, item_id)
+        if not tracks:
+            return
+        if play_next:
+            self.engine.play_next(tracks)
+        else:
+            self.engine.enqueue(tracks)
+
+    def _play_collection(self, cid):
+        if cid == LIBRARY:
+            return
+        pool = col.tracks(self.con, cid)
+        if not pool:
+            self.np_sub.setText("Esa colección está vacía")
+            return
+        self.engine.play(None, pool, cid)
+
+    def closeEvent(self, event):
+        self.covers.shutdown()
+        self.engine.close()
+        super().closeEvent(event)
+
+
+def main():
+    app = QApplication(sys.argv)
+    app.setStyleSheet(STYLESHEET)
+    window = Window()
+    window.show()
+    sys.exit(app.exec())

@@ -1,3 +1,3 @@
-from ui.ventana import main
+from ui.window import main
 
 main()

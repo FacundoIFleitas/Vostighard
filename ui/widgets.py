@@ -1,46 +1,45 @@
-"""Widgets propios con comportamiento especial."""
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QListWidget, QSlider, QStyle
 
 
-class PanelLista(QListWidget):
-    """Lista del panel: el clic derecho no cambia la selección (no navega)."""
+class PanelList(QListWidget):
+    """Right click opens the context menu without changing the selection (which would navigate)."""
 
     def mousePressEvent(self, e):
         if e.button() == Qt.RightButton:
-            fila = self.currentRow()
+            row = self.currentRow()
             self.blockSignals(True)
             super().mousePressEvent(e)
-            self.setCurrentRow(fila)
+            self.setCurrentRow(row)
             self.blockSignals(False)
             return
         super().mousePressEvent(e)
 
 
-class Deslizador(QSlider):
-    """Slider que salta al punto donde se hace clic y se puede arrastrar."""
+class SeekSlider(QSlider):
+    """Jumps to the clicked position and reports the value when released."""
 
-    soltado = Signal(int)
+    released_at = Signal(int)
 
     def __init__(self, *args):
         super().__init__(*args)
-        self.arrastrando = False
+        self.dragging = False
 
-    def _valor(self, e):
+    def _value_at(self, e):
         return QStyle.sliderValueFromPosition(
             self.minimum(), self.maximum(), int(e.position().x()), self.width())
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
-            self.arrastrando = True
-            self.setValue(self._valor(e))
+            self.dragging = True
+            self.setValue(self._value_at(e))
             e.accept()
 
     def mouseMoveEvent(self, e):
-        if self.arrastrando:
-            self.setValue(self._valor(e))
+        if self.dragging:
+            self.setValue(self._value_at(e))
 
     def mouseReleaseEvent(self, e):
-        if self.arrastrando:
-            self.arrastrando = False
-            self.soltado.emit(self.value())
+        if self.dragging:
+            self.dragging = False
+            self.released_at.emit(self.value())
