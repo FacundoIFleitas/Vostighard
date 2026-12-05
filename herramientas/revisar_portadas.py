@@ -1,3 +1,7 @@
+"""Lista de dónde sale la imagen de cada artista (carpeta, álbum, incrustada o nada).
+
+Uso: python -m herramientas.revisar_portadas
+"""
 from collections import Counter
 
 from core.database import conectar
