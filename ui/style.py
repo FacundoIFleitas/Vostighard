@@ -52,6 +52,11 @@ QLabel#np_format {{ color: #6E6A62; font-size: 11px; }}
 QPushButton#toggle {{ background: transparent; color: #6E6A62; font-size: 11px; padding: 4px 8px;
                       border: 1px solid #2A2A30; border-radius: 4px; }}
 QPushButton#toggle:checked {{ color: {ORANGE}; border-color: {ORANGE}; }}
+QSlider::groove:vertical {{ width: 4px; background: #333; border-radius: 2px; }}
+QSlider::add-page:vertical {{ background: {ORANGE}; border-radius: 2px; }}
+QSlider::handle:vertical {{ background: {TEXT}; height: 12px; margin: 0 -5px; border-radius: 6px; }}
+QSlider::add-page:vertical:disabled {{ background: #4A4038; }}
+QSlider::handle:vertical:disabled {{ background: #6E6A62; }}
 QSlider::sub-page:horizontal:disabled {{ background: #4A4038; }}
 QSlider::handle:horizontal:disabled {{ background: #6E6A62; }}
 QPushButton#ctl {{ background: transparent; padding: 6px 10px; }}

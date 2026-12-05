@@ -325,3 +325,27 @@ def test_cover_thumbnails_are_cached_on_disk(qapp, tmp_path):
     (album / "back.jpg").write_bytes(b"")        # the folder changed: read it again
     load(album)
     assert len(calls) == 3
+
+
+def test_equalizer_applies_live_and_pauses_with_bit_perfect(window):
+    from player.equalizer import PRESETS
+    window.btn_bit_perfect.setChecked(False)
+    window._open_equalizer()
+    dialog = window.eq_dialog
+    dialog.preset.setCurrentText("Rock")
+    dialog._preset_chosen(dialog.preset.currentIndex())
+    assert dialog.enabled.isChecked()
+    assert wait_for(lambda: window.engine.player.af, timeout=2)
+    assert window.engine.player.af[0]["label"] == "eq"
+    assert window.btn_eq.isChecked()
+    assert QSettings("Vostighard", "Vostighard").value("eq_gains") == ",".join(str(g) for g in PRESETS["Rock"])
+
+    window.btn_bit_perfect.setChecked(True)
+    assert window.engine.player.af == [] and not window.btn_eq.isChecked()
+    assert "Bit-perfect" in dialog.note.text()
+    window.btn_bit_perfect.setChecked(False)
+    assert window.engine.player.af and window.btn_eq.isChecked()
+
+    dialog.enabled.setChecked(False)
+    assert wait_for(lambda: window.engine.player.af == [], timeout=2)
+    dialog.close()

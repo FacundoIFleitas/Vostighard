@@ -4,7 +4,9 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBox
 
 from core.covers import album_cover
 from player.audio_output import describe, device_formats, file_format
+from player import equalizer
 from player.engine import Engine
+from ui.equalizer_dialog import EqualizerDialog
 from ui.icons import icon
 from ui.style import BACKGROUND, LINK, MUTED, TEXT, format_duration
 from ui.widgets import SeekSlider
@@ -124,6 +126,12 @@ class PlayerBarMixin:
         self.btn_bit_perfect.setFocusPolicy(Qt.NoFocus)
         self.btn_bit_perfect.setToolTip(BIT_PERFECT_TIP)
         volume_row.addWidget(self.btn_bit_perfect)
+        self.btn_eq = QPushButton("EQ")
+        self.btn_eq.setObjectName("toggle")
+        self.btn_eq.setCheckable(True)
+        self.btn_eq.setFocusPolicy(Qt.NoFocus)
+        self.btn_eq.clicked.connect(self._open_equalizer)
+        volume_row.addWidget(self.btn_eq)
         self.btn_queue = QPushButton(" Cola")
         self.btn_queue.setIcon(icon("queue", TEXT, 18))
         self.btn_queue.setObjectName("ctl")
@@ -155,8 +163,12 @@ class PlayerBarMixin:
         self.volume_text.setText(str(start_volume))
         e.set_volume(start_volume)
         self.volume.valueChanged.connect(self._on_volume)
+        self.eq_enabled = settings.value("eq_enabled", "false") == "true"
+        self.eq_gains = equalizer.decode(settings.value("eq_gains", ""))
+        self.eq_dialog = None
         self.btn_bit_perfect.toggled.connect(self._set_bit_perfect)
         self.btn_bit_perfect.setChecked(settings.value("bit_perfect", "false") == "true")
+        self._apply_equalizer()
         for w in (self.btn_prev, self.btn_play, self.btn_next, self.mode_combo):
             w.setFocusPolicy(Qt.NoFocus)
         return bar
@@ -192,6 +204,8 @@ class PlayerBarMixin:
         if t is None or t["id"] != track_id:
             return
         text, warning = describe(*file_format(t["path"]), device_formats())
+        if self._equalizer_active():
+            text += " · EQ"
         if warning:
             text += f'  <span style="color:{LINK}">→ {warning}</span>'
         self.np_format.setText(text)
@@ -206,6 +220,40 @@ class PlayerBarMixin:
         self.volume.setEnabled(not on)
         self.volume_text.setText(str(value))
         self.engine.set_volume(value)
+        self._apply_equalizer()
+        if self.eq_dialog is not None:
+            self.eq_dialog.set_bit_perfect(on)
+
+    def _equalizer_active(self):
+        return self.eq_enabled and not self.btn_bit_perfect.isChecked() and any(self.eq_gains)
+
+    def _apply_equalizer(self):
+        active = self._equalizer_active()
+        self.engine.set_equalizer(self.eq_gains if active else None)
+        self.btn_eq.setChecked(active)
+        if self.btn_bit_perfect.isChecked() and self.eq_enabled:
+            self.btn_eq.setToolTip("Ecualizador en pausa: Bit-perfect está activo")
+        else:
+            self.btn_eq.setToolTip("Ecualizador")
+
+    def _open_equalizer(self):
+        self.btn_eq.setChecked(self._equalizer_active())   # the button shows state; clicking only opens
+        if self.eq_dialog is None:
+            self.eq_dialog = EqualizerDialog(self, self.eq_enabled, self.eq_gains,
+                                             self.btn_bit_perfect.isChecked())
+            self.eq_dialog.changed.connect(self._on_equalizer_changed)
+        self.eq_dialog.show()
+        self.eq_dialog.raise_()
+        self.eq_dialog.activateWindow()
+
+    def _on_equalizer_changed(self, enabled, gains):
+        self.eq_enabled, self.eq_gains = enabled, tuple(gains)
+        settings = QSettings("Vostighard", "Vostighard")
+        settings.setValue("eq_enabled", "true" if enabled else "false")
+        settings.setValue("eq_gains", equalizer.encode(gains))
+        self._apply_equalizer()
+        if self.engine.current is not None:
+            self._show_format(self.engine.current["id"])
 
     def _set_np_cover(self, album_id, pm):
         if album_id != self.np_cover_album:

@@ -22,8 +22,8 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 
 ## Estructura
 - `core/`: scanner.py, importer.py (sync: adds, re-reads by mtime, deletes missing, carries collections/weights/plays over to moved items with the same names; guess_root), search.py (accent/case-insensitive), stats.py (play_stats), database.py (SQLite, automatic migration), collection.py, modes.py, weights.py, covers.py
-- `player/`: audio_output.py (real device rate from /proc/asound, file format), play_order.py (PlayOrder: history, queue, mode; no audio, fully tested), engine.py (mpv + gapless preload + weights), mpris.py (media keys)
-- `ui/`: window.py (main window: panel, grids, table, tree), player_bar.py (PlayerBarMixin), queue_panel.py (QueuePanelMixin), cover_loader.py (thumbnails cached in ~/.cache/vostighard/covers, keyed by folder mtime), library_sync.py (sync on a QThread), settings_dialog.py, widgets.py (drag views, PageHeader, fade), icons.py (QPainter icons), style.py
+- `player/`: audio_output.py (real device rate from /proc/asound, file format), play_order.py (PlayOrder: history, queue, mode; no audio, fully tested), engine.py (mpv + gapless preload + weights + plays), equalizer.py (10 bands -> mpv af lavfi graph, presets), mpris.py (media keys)
+- `ui/`: window.py (main window: panel, grids, table, tree), player_bar.py (PlayerBarMixin), queue_panel.py (QueuePanelMixin), cover_loader.py (thumbnails cached in ~/.cache/vostighard/covers, keyed by folder mtime), library_sync.py (sync on a QThread), settings_dialog.py, equalizer_dialog.py, widgets.py (drag views, PageHeader, fade), icons.py (QPainter icons), style.py
 - `tools/`: run with `python -m tools.<name>` (audio_check, check_covers, install_desktop)
 - `assets/`: app icon
 - `tests/`: pytest (`python -m pytest`), uses a temporary database
@@ -34,13 +34,13 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 - Las portadas pueden ser una ruta o bytes (imagen incrustada); el cargador acepta las dos.
 - Gapless: el Engine mantiene en mpv [tema actual, siguiente precargado] y reconoce las transiciones por `playlist_entry_id` (evento start-file). `PlayOrder.peek()` siempre coincide con `advance()` (hay una prueba al azar que lo verifica). `gapless-audio=weak` a propósito: `yes` remuestrearía todo a la frecuencia del primer tema.
 - Equipo de Facundo: placa USB HyperX (solo 16 bits; 32/44,1/48 kHz). PipeWire venía con `allowed-rates = [ 48000 ]` (remuestrea el 90 % de la biblioteca, que es 44,1 kHz). Volumen del sistema por hardware. Botón "Bit-perfect" = volumen de mpv fijo en 100.
+- Ecualizador: propiedad `af` de mpv con `@eq:lavfi=[volume=-XdB,equalizer=...]`; la preamplificación baja tanto como la banda más subida (no satura). Apagado por defecto; Bit-perfect lo pone en pausa. No cambia la frecuencia de salida.
 - `loadfile` de python-mpv hay que llamarlo con argumentos por nombre (`url=`, `flags=`) para obtener el `playlist_entry_id`.
 
 ## Estado actual
-Funciona: escáner, colecciones (con exclusiones de discos/temas dentro de un artista), árbol, reproducción, modos, pesos, volumen, MPRIS (con portada y Raise), cola con historial y "A continuación", clic derecho en todos lados, portadas incrustadas, resaltado del tema que suena, arrastrar y soltar a colecciones, lanzador .desktop, backups automáticos y exportación de colecciones, pulido visual (íconos, encabezados con portada), recordar estado al cerrar (modo, colección, tema y posición, en pausa), búsqueda Ctrl+F, botón "Actualizar biblioteca" en segundo plano, Configuración (carpeta de música, buscar cambios al abrir, retomar, backups, borrar caché), estadísticas de escucha ("Escuchas" y "Más escuchados"), identidad de temas/álbumes/artistas movidos o renombrados, caché de portadas en disco.
+Funciona: escáner, colecciones (con exclusiones de discos/temas dentro de un artista), árbol, reproducción, modos, pesos, volumen, MPRIS (con portada y Raise), cola con historial y "A continuación", clic derecho en todos lados, portadas incrustadas, resaltado del tema que suena, arrastrar y soltar a colecciones, lanzador .desktop, backups automáticos y exportación de colecciones, pulido visual (íconos, encabezados con portada), recordar estado al cerrar (modo, colección, tema y posición, en pausa), búsqueda Ctrl+F, botón "Actualizar biblioteca" en segundo plano, Configuración (carpeta de música, buscar cambios al abrir, retomar, backups, borrar caché), estadísticas de escucha ("Escuchas" y "Más escuchados"), identidad de temas/álbumes/artistas movidos o renombrados, caché de portadas en disco, ecualizador de 10 bandas (botón EQ).
 GitHub: repositorio privado `origin` (v0.1 etiquetada). Facundo hace el `git push` él mismo: recordárselo después de cada merge a master.
 Diciembre 2026: se ordenó el proyecto (duplicados de la cola, scripts viejos, ventana partida en módulos, importador que sincroniza, pruebas).
 
 ## Pendientes anotados
-- Ecualizador simple (propuesto, falta que Facundo decida): desactivado por defecto e incompatible con Bit-perfect.
 - README e instrucciones de instalación (al final del proyecto).

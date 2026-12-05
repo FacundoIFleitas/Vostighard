@@ -5,6 +5,7 @@ from PySide6.QtCore import QObject, Signal
 
 from core import stats, weights
 from core.modes import DecayShuffle
+from player.equalizer import filter_graph
 from player.play_order import PlayOrder
 
 MIN_LISTEN_SECONDS = 30   # or half the track, if it is shorter
@@ -186,6 +187,10 @@ class Engine(QObject):
 
     def set_volume(self, volume):
         self.player.volume = volume
+
+    def set_equalizer(self, gains):
+        """gains: dB per band (player.equalizer.BANDS), or None to turn it off."""
+        self.player.af = filter_graph(gains) if gains is not None else ""
 
     def close(self):
         self._close_track(False)
