@@ -303,6 +303,20 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         sub.addAction("Nueva colección...").setData("new")
         return sub
 
+    def _remove_from_collection_menu(self, menu, kind, item_id):
+        sub = menu.addMenu("Quitar de colección")
+        collections = col.collections_with(self.con, kind, item_id)
+        for c in collections:
+            sub.addAction(c["name"]).setData(c["id"])
+        sub.setEnabled(bool(collections))
+        return sub
+
+    def _take_out_of_collection(self, kind, item_id, cid):
+        col.take_out(self.con, cid, kind, item_id)
+        self._refresh_panel(self._panel_id())
+        self._collection_changed(cid)
+        QToolTip.showText(QCursor.pos(), f"Quitado de «{col.name_of(self.con, cid)}»")
+
     def _add_to_collection(self, kind, item_id, cid):
         if cid == "new":
             cid = self._new_collection()
@@ -389,6 +403,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         a_queue = menu.addAction("＋ Agregar a la cola")
         menu.addSeparator()
         add_menu = self._add_to_collection_menu(menu)
+        remove_menu = self._remove_from_collection_menu(menu, "track", t["id"])
         menu.addSeparator()
         a_artist = menu.addAction("Ir al artista")
         a_album = menu.addAction("Ir al álbum")
@@ -407,6 +422,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             self._go_to_album(t["album_id"])
         elif chosen in add_menu.actions():
             self._add_to_collection("track", t["id"], chosen.data())
+        elif chosen in remove_menu.actions():
+            self._take_out_of_collection("track", t["id"], chosen.data())
 
     def _grid_menu(self, grid, pos, kind):
         item = grid.itemAt(pos)
@@ -419,6 +436,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         a_queue = menu.addAction("＋ Agregar a la cola")
         menu.addSeparator()
         add_menu = self._add_to_collection_menu(menu)
+        remove_menu = self._remove_from_collection_menu(menu, kind, item_id)
         chosen = menu.exec(grid.viewport().mapToGlobal(pos))
         if chosen is None:
             return
@@ -430,6 +448,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             self._enqueue(kind, item_id, chosen is a_next)
         elif chosen in add_menu.actions():
             self._add_to_collection(kind, item_id, chosen.data())
+        elif chosen in remove_menu.actions():
+            self._take_out_of_collection(kind, item_id, chosen.data())
 
     # ----- collection view -----
 

@@ -177,3 +177,47 @@ def tracks_of_artist(con, artist_id):
 
 def track(con, track_id):
     return con.execute(_TRACK_DETAIL + " WHERE t.id = ?", (track_id,)).fetchone()
+
+
+_IN_COLLECTION = {
+    "artist": """
+        EXISTS (SELECT 1 FROM collection_items i
+                WHERE i.collection_id = c.id AND i.kind = 'artist' AND i.item_id = :id)""",
+    "album": """
+        EXISTS (SELECT 1 FROM collection_items i
+                WHERE i.collection_id = c.id AND i.kind = 'album' AND i.item_id = :id)
+        OR (EXISTS (SELECT 1 FROM collection_items i JOIN albums al ON al.artist_id = i.item_id
+                    WHERE i.collection_id = c.id AND i.kind = 'artist' AND al.id = :id)
+            AND NOT EXISTS (SELECT 1 FROM collection_exclusions e
+                            WHERE e.collection_id = c.id AND e.kind = 'album' AND e.item_id = :id))""",
+    "track": """
+        EXISTS (SELECT 1 FROM collection_items i
+                WHERE i.collection_id = c.id AND i.kind = 'track' AND i.item_id = :id)
+        OR ((EXISTS (SELECT 1 FROM collection_items i JOIN tracks t ON t.album_id = i.item_id
+                     WHERE i.collection_id = c.id AND i.kind = 'album' AND t.id = :id)
+             OR EXISTS (SELECT 1 FROM collection_items i
+                        JOIN albums al ON al.artist_id = i.item_id
+                        JOIN tracks t ON t.album_id = al.id
+                        WHERE i.collection_id = c.id AND i.kind = 'artist' AND t.id = :id))
+            AND NOT EXISTS (SELECT 1 FROM collection_exclusions e JOIN tracks t ON t.album_id = e.item_id
+                            WHERE e.collection_id = c.id AND e.kind = 'album' AND t.id = :id)
+            AND NOT EXISTS (SELECT 1 FROM collection_exclusions e
+                            WHERE e.collection_id = c.id AND e.kind = 'track' AND e.item_id = :id))""",
+}
+
+
+def collections_with(con, kind, item_id):
+    """Collections where the artist, album or track currently is, directly or through
+    its artist/album."""
+    return con.execute(
+        f"SELECT c.id, c.name FROM collections c WHERE {_IN_COLLECTION[kind]} ORDER BY c.name",
+        {"id": item_id},
+    ).fetchall()
+
+
+def take_out(con, collection_id, kind, item_id):
+    """Make the item leave the collection: drop it if it was added directly, and exclude
+    it if it is still there through its artist or album."""
+    remove(con, collection_id, kind, item_id)
+    if kind != "artist" and any(c["id"] == collection_id for c in collections_with(con, kind, item_id)):
+        exclude(con, collection_id, kind, item_id)

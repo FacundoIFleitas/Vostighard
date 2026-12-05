@@ -91,3 +91,46 @@ def test_explicit_track_survives_album_exclusion(con, library):
     col.add(con, cid, "track", id_of(con, "tracks", "title", "02 - Hansen"))
     col.exclude(con, cid, "album", id_of(con, "albums", "title", "Pappo's Blues Vol 1"))
     assert track_titles(con, cid) == ["02 - Hansen"]
+
+
+def collection_names(con, kind, item_id):
+    return [c["name"] for c in col.collections_with(con, kind, item_id)]
+
+
+def test_collections_with_follows_artist_album_and_exclusions(con, library):
+    import_library(con, library)
+    pappo = id_of(con, "artists", "name", "Pappo")
+    vol1 = id_of(con, "albums", "title", "Pappo's Blues Vol 1")
+    hansen = id_of(con, "tracks", "title", "02 - Hansen")
+    by_artist, by_album, by_track = col.create(con, "Artista"), col.create(con, "Disco"), col.create(con, "Tema")
+    col.add(con, by_artist, "artist", pappo)
+    col.add(con, by_album, "album", vol1)
+    col.add(con, by_track, "track", hansen)
+
+    assert collection_names(con, "artist", pappo) == ["Artista"]
+    assert collection_names(con, "album", vol1) == ["Artista", "Disco"]
+    assert collection_names(con, "track", hansen) == ["Artista", "Disco", "Tema"]
+
+    col.exclude(con, by_artist, "track", hansen)
+    assert collection_names(con, "track", hansen) == ["Disco", "Tema"]
+
+
+def test_take_out_removes_direct_items_and_excludes_inherited_ones(con, library):
+    import_library(con, library)
+    pappo = id_of(con, "artists", "name", "Pappo")
+    vol1 = id_of(con, "albums", "title", "Pappo's Blues Vol 1")
+    hansen = id_of(con, "tracks", "title", "02 - Hansen")
+    cid = col.create(con, "Pappo")
+    col.add(con, cid, "artist", pappo)
+    col.add(con, cid, "track", hansen)
+
+    col.take_out(con, cid, "track", hansen)
+    assert collection_names(con, "track", hansen) == []
+    assert len(col.tracks(con, cid)) == 1
+
+    col.take_out(con, cid, "album", vol1)
+    assert col.tracks(con, cid) == []
+    assert collection_names(con, "artist", pappo) == ["Pappo"]
+
+    col.take_out(con, cid, "artist", pappo)
+    assert col.items(con, cid) == ([], [], []) and col.exclusions(con, cid) == set()
