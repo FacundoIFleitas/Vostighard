@@ -97,9 +97,9 @@ class PanelList(QListWidget):
 
     items_dropped = Signal(object, list)   # collection id (None = new collection), [(kind, id)]
 
-    def __init__(self, library_id):
+    def __init__(self, fixed_ids):
         super().__init__()
-        self.library_id = library_id
+        self.fixed_ids = set(fixed_ids)   # rows that are not collections
         self._drop_item = None
         self.setAcceptDrops(True)
         self.viewport().setAcceptDrops(True)
@@ -117,7 +117,7 @@ class PanelList(QListWidget):
     def _target(self, pos):
         """(accepted, collection item or None)."""
         it = self.itemAt(pos)
-        if it is not None and it.data(Qt.UserRole) in (self.library_id, None):
+        if it is not None and (it.data(Qt.UserRole) is None or it.data(Qt.UserRole) in self.fixed_ids):
             return False, None
         return True, it
 

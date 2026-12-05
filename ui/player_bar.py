@@ -180,6 +180,7 @@ class PlayerBarMixin:
             f"album:{album_id}",
             lambda: album_cover(t["album_path"]),
             lambda pm, album_id=album_id: self._set_np_cover(album_id, pm),
+            t["album_path"],
         )
 
     def _show_paused(self, paused):

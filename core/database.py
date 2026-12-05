@@ -54,6 +54,12 @@ CREATE TABLE IF NOT EXISTS track_weights (
     PRIMARY KEY (collection_id, track_id)
 );
 
+CREATE TABLE IF NOT EXISTS play_stats (
+    track_id    INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    plays       INTEGER NOT NULL DEFAULT 0,
+    last_played REAL
+);
+
 CREATE INDEX IF NOT EXISTS idx_albums_artist ON albums(artist_id);
 CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id);
 """

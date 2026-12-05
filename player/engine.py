@@ -3,7 +3,7 @@ import locale
 import mpv
 from PySide6.QtCore import QObject, Signal
 
-from core import weights
+from core import stats, weights
 from core.modes import DecayShuffle
 from player.play_order import PlayOrder
 
@@ -21,6 +21,7 @@ class Engine(QObject):
     stopped = Signal()
     error = Signal(str)
     queue_changed = Signal()
+    listened = Signal(object)
 
     # Emitted from mpv's thread, delivered on the GUI thread.
     _file_started = Signal(int)
@@ -308,6 +309,8 @@ class Engine(QObject):
             needed = min(MIN_LISTEN_SECONDS, duration * 0.5) if duration else MIN_LISTEN_SECONDS
             listened = self._max_pos - self._offset >= needed
         if listened:
+            stats.record(self.con, t["id"])
+            self.listened.emit(t)
             mode.register(t)
             if self.collection_id is not None and isinstance(mode, DecayShuffle):
                 weights.save(self.con, self.collection_id, mode.weights)

@@ -6,7 +6,7 @@ Las instrucciones y las respuestas son en español.
 El código (nombres de funciones, variables, archivos, columnas de la base) va en inglés, con comentarios en inglés y solo cuando son realmente necesarios. Los textos que ve el usuario en la interfaz siguen en español.
 
 ## Qué hace
-- Escanea una carpeta de música (`/mnt/general/Musica`) y guarda artistas, álbumes y temas en SQLite.
+- Escanea la carpeta de música elegida en Configuración (QSettings `music_root`; si falta, se deduce de la base) y guarda artistas, álbumes y temas en SQLite.
 - Colecciones estilo Steam (artistas, álbumes o temas sueltos), que se muestran como árbol desplegable.
 - Reproduce con mpv (python-mpv), buscando la máxima calidad (FLAC, sin remuestreo desde el programa).
 - Tres modos: secuencial, aleatorio puro y aleatorio con decaimiento (cada tema que suena baja su peso a la mitad; hay piso mínimo y recuperación gradual de los demás). Los pesos se guardan por colección en la tabla `track_weights`. Un tema cuenta como escuchado si sonó 30 s o la mitad de su duración.
@@ -21,9 +21,9 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 - Estilo visual: oscuro con naranja apagado (`#D9822B` sobre `#16161A`), nada fluorescente.
 
 ## Estructura
-- `core/`: scanner.py, importer.py (sync: adds, re-reads by mtime, deletes missing; MUSIC_ROOT), search.py (accent/case-insensitive), database.py (SQLite, automatic migration), collection.py, modes.py, weights.py, covers.py
+- `core/`: scanner.py, importer.py (sync: adds, re-reads by mtime, deletes missing, carries collections/weights/plays over to moved items with the same names; guess_root), search.py (accent/case-insensitive), stats.py (play_stats), database.py (SQLite, automatic migration), collection.py, modes.py, weights.py, covers.py
 - `player/`: audio_output.py (real device rate from /proc/asound, file format), play_order.py (PlayOrder: history, queue, mode; no audio, fully tested), engine.py (mpv + gapless preload + weights), mpris.py (media keys)
-- `ui/`: window.py (main window: panel, grids, table, tree), player_bar.py (PlayerBarMixin), queue_panel.py (QueuePanelMixin), cover_loader.py, library_sync.py (sync on a QThread), widgets.py (drag views, PageHeader, fade), icons.py (QPainter icons), style.py
+- `ui/`: window.py (main window: panel, grids, table, tree), player_bar.py (PlayerBarMixin), queue_panel.py (QueuePanelMixin), cover_loader.py (thumbnails cached in ~/.cache/vostighard/covers, keyed by folder mtime), library_sync.py (sync on a QThread), settings_dialog.py, widgets.py (drag views, PageHeader, fade), icons.py (QPainter icons), style.py
 - `tools/`: run with `python -m tools.<name>` (audio_check, check_covers, install_desktop)
 - `assets/`: app icon
 - `tests/`: pytest (`python -m pytest`), uses a temporary database
@@ -37,12 +37,10 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 - `loadfile` de python-mpv hay que llamarlo con argumentos por nombre (`url=`, `flags=`) para obtener el `playlist_entry_id`.
 
 ## Estado actual
-Funciona: escáner, colecciones (con exclusiones de discos/temas dentro de un artista), árbol, reproducción, modos, pesos, volumen, MPRIS (con portada y Raise), cola con historial y "A continuación", clic derecho en todos lados, portadas incrustadas, resaltado del tema que suena, arrastrar y soltar a colecciones, lanzador .desktop, backups automáticos y exportación de colecciones, pulido visual (íconos, encabezados con portada), recordar estado al cerrar (modo, colección, tema y posición, en pausa), búsqueda Ctrl+F, botón "Actualizar biblioteca" en segundo plano.
+Funciona: escáner, colecciones (con exclusiones de discos/temas dentro de un artista), árbol, reproducción, modos, pesos, volumen, MPRIS (con portada y Raise), cola con historial y "A continuación", clic derecho en todos lados, portadas incrustadas, resaltado del tema que suena, arrastrar y soltar a colecciones, lanzador .desktop, backups automáticos y exportación de colecciones, pulido visual (íconos, encabezados con portada), recordar estado al cerrar (modo, colección, tema y posición, en pausa), búsqueda Ctrl+F, botón "Actualizar biblioteca" en segundo plano, Configuración (carpeta de música, buscar cambios al abrir, retomar, backups, borrar caché), estadísticas de escucha ("Escuchas" y "Más escuchados"), identidad de temas/álbumes/artistas movidos o renombrados, caché de portadas en disco.
 GitHub: repositorio privado `origin` (v0.1 etiquetada). Facundo hace el `git push` él mismo: recordárselo después de cada merge a master.
 Diciembre 2026: se ordenó el proyecto (duplicados de la cola, scripts viejos, ventana partida en módulos, importador que sincroniza, pruebas).
 
 ## Pendientes anotados
-- Conservar la identidad de un tema renombrado (artista + álbum + título), para no perder colecciones ni pesos.
-- Caché en disco de las miniaturas de portadas.
-- Estadísticas: cuántas veces sonó cada tema y cuándo fue la última.
+- Ecualizador simple (propuesto, falta que Facundo decida): desactivado por defecto e incompatible con Bit-perfect.
 - README e instrucciones de instalación (al final del proyecto).

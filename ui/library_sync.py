@@ -23,7 +23,8 @@ class LibrarySync(QThread):
         try:
             con = connect(self.db_path)
             try:
-                result = import_library(con, self.root, self._report)
+                # The app owns one folder: whatever is outside it no longer belongs to the library.
+                result = import_library(con, self.root, self._report, prune_outside=True)
             finally:
                 con.close()
         except Cancelled:

@@ -1,11 +1,11 @@
+import os
 import re
 from pathlib import Path
 
 from mutagen import File as MutagenFile
 
+from core import stats
 from core.scanner import AUDIO_EXTENSIONS, scan
-
-MUSIC_ROOT = "/mnt/general/Musica"
 YEAR_PATTERN = re.compile(r"^(?:[\[\(](\d{4})[^\]\)]*[\]\)]|(\d{4})\s+-)\s*(.*)$")
 
 
@@ -34,18 +34,29 @@ def read_track(path):
     return title, duration
 
 
-def import_library(con, root, progress=None):
+def guess_root(con):
+    """Folder of an existing library (parent of its artist folders), or None if it is empty."""
+    parents = {os.path.dirname(row["path"]) for row in con.execute("SELECT path FROM artists")}
+    return os.path.commonpath(parents) if parents else None
+
+
+def import_library(con, root, progress=None, prune_outside=False):
     """Sync the database with the folder: add new files, re-read changed ones
     (by mtime) and delete what no longer exists. Safe to repeat.
     progress(done, total) is called after each album; it may raise to stop
-    (every album already processed stays committed)."""
+    (every album already processed stays committed).
+    prune_outside: also delete tracks that are not under 'root' (the library moved).
+    A track, album or artist that disappears and reappears elsewhere with the same names
+    keeps its collections, weights and plays."""
     root = Path(root)
     if not root.is_dir():
         raise FileNotFoundError(f"No existe la carpeta de música: {root}")
 
     known = {row["path"]: row["mtime"] for row in con.execute("SELECT path, mtime FROM tracks")}
+    old_ids = {table: {row[0] for row in con.execute(f"SELECT id FROM {table}")}
+               for table in ("artists", "albums", "tracks")}
     seen = set()
-    result = {"albums": 0, "new": 0, "updated": 0, "deleted": 0}
+    result = {"albums": 0, "new": 0, "updated": 0, "deleted": 0, "moved": 0}
 
     albums = scan(root)
     for a in albums:
@@ -96,16 +107,35 @@ def import_library(con, root, progress=None):
     # An empty scan usually means the drive is not mounted: deleting would wipe
     # the library and every collection.
     if albums:
-        result["deleted"] = _delete_missing(con, root, seen)
+        result["deleted"], result["moved"] = _delete_missing(con, root, seen, prune_outside, old_ids)
     return result
 
 
-def _delete_missing(con, root, seen):
+# Names that identify an item when its files move: artist name, album title, track title.
+_IDENTITY = {
+    "tracks": "SELECT t.id, ar.name || char(0) || al.title || char(0) || t.title FROM tracks t "
+              "JOIN albums al ON al.id = t.album_id JOIN artists ar ON ar.id = al.artist_id",
+    "albums": "SELECT al.id, ar.name || char(0) || al.title FROM albums al "
+              "JOIN artists ar ON ar.id = al.artist_id",
+    "artists": "SELECT id, name FROM artists",
+}
+_KIND = {"tracks": "track", "albums": "album", "artists": "artist"}
+
+
+def _delete_missing(con, root, seen, prune_outside, old_ids):
     prefix = str(root).rstrip("/") + "/"
-    missing = [(row["id"],) for row in con.execute("SELECT id, path FROM tracks")
-               if row["path"].startswith(prefix) and row["path"] not in seen]
-    con.executemany("DELETE FROM tracks WHERE id = ?", missing)
+    missing = {row["id"] for row in con.execute("SELECT id, path FROM tracks")
+               if (prune_outside or row["path"].startswith(prefix)) and row["path"] not in seen}
+    moved = _carry_over(con, "tracks", missing, old_ids)
+    con.executemany("DELETE FROM tracks WHERE id = ?", [(i,) for i in missing])
+
+    gone = {row[0] for row in con.execute(
+        "SELECT id FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)")}
+    _carry_over(con, "albums", gone, old_ids)
     con.execute("DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)")
+    gone = {row[0] for row in con.execute(
+        "SELECT id FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)")}
+    _carry_over(con, "artists", gone, old_ids)
     con.execute("DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)")
     for kind, table in (("artist", "artists"), ("album", "albums"), ("track", "tracks")):
         for references in ("collection_items", "collection_exclusions"):
@@ -114,4 +144,31 @@ def _delete_missing(con, root, seen):
                 (kind,),
             )
     con.commit()
-    return len(missing)
+    return len(missing) - moved, moved
+
+
+def _carry_over(con, table, gone, old_ids):
+    """Move collection references (and weights, plays) from items that disappear to new
+    items with the same names. Returns how many found a match."""
+    if not gone:
+        return 0
+    names = {row[0]: row[1] for row in con.execute(_IDENTITY[table])}
+    newcomers = {}
+    for item_id, name in names.items():
+        if item_id not in old_ids[table]:
+            newcomers.setdefault(name, []).append(item_id)
+    kind = _KIND[table]
+    moved = 0
+    for old in sorted(gone):
+        candidates = newcomers.get(names.get(old))
+        if not candidates:
+            continue
+        new = candidates.pop(0)
+        moved += 1
+        for references in ("collection_items", "collection_exclusions"):
+            con.execute(f"UPDATE OR IGNORE {references} SET item_id = ? WHERE kind = ? AND item_id = ?",
+                        (new, kind, old))
+        if kind == "track":
+            con.execute("UPDATE OR IGNORE track_weights SET track_id = ? WHERE track_id = ?", (new, old))
+            stats.carry_over(con, old, new)
+    return moved

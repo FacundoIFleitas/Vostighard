@@ -131,3 +131,64 @@ def test_progress_reports_each_album_and_can_stop(con, library):
         pass
     albums = con.execute("SELECT COUNT(DISTINCT album_id) FROM tracks").fetchone()[0]
     assert albums == 1
+
+
+def track_id(con, title):
+    return con.execute("SELECT id FROM tracks WHERE title = ?", (title,)).fetchone()[0]
+
+
+def test_renamed_album_folder_keeps_collections_weights_and_plays(con, library):
+    from core import stats, weights
+    import_library(con, library)
+    cid = col.create(con, "Prueba")
+    album = con.execute("SELECT id FROM albums WHERE title = 'Pappo''s Blues Vol 1'").fetchone()[0]
+    col.add(con, cid, "album", album)
+    col.exclude(con, cid, "track", track_id(con, "01 - Algo ha cambiado"))
+    hansen = track_id(con, "02 - Hansen")
+    col.add(con, cid, "track", hansen)
+    weights.save(con, cid, {hansen: 0.25})
+    stats.record(con, hansen, when=100)
+    stats.record(con, hansen, when=200)
+
+    (library / "Pappo/[1971] Pappo's Blues Vol 1").rename(library / "Pappo/(1971) Pappo's Blues Vol 1")
+    r = import_library(con, library)
+
+    assert (r["new"], r["deleted"], r["moved"]) == (2, 0, 2)
+    new_hansen = track_id(con, "02 - Hansen")
+    new_album = con.execute("SELECT id FROM albums WHERE title = 'Pappo''s Blues Vol 1'").fetchone()[0]
+    assert new_hansen != hansen
+    assert {("album", new_album), ("track", new_hansen)} <= {
+        (row["kind"], row["item_id"]) for row in con.execute("SELECT kind, item_id FROM collection_items")}
+    assert col.exclusions(con, cid) == {("track", track_id(con, "01 - Algo ha cambiado"))}
+    assert weights.load(con, cid) == {new_hansen: 0.25}
+    assert stats.of_tracks(con, [new_hansen]) == {new_hansen: (2, 200)}
+
+
+def test_library_moved_to_another_folder_keeps_everything(con, library, tmp_path):
+    import_library(con, library)
+    cid = col.create(con, "Prueba")
+    col.add(con, cid, "artist", con.execute("SELECT id FROM artists WHERE name = 'Spinetta'").fetchone()[0])
+    moved = tmp_path / "Disco nuevo" / "Musica"
+    moved.parent.mkdir()
+    library.rename(moved)
+
+    r = import_library(con, moved, prune_outside=True)
+
+    assert r["deleted"] == 0 and r["moved"] == count(con, "tracks")
+    assert all(p.startswith(str(moved)) for p in names(con, "tracks", "path"))
+    assert len(col.tracks(con, cid)) == 3
+
+
+def test_vanished_track_is_deleted_even_if_another_appears(con, library):
+    import_library(con, library)
+    (library / "Pappo/[1971] Pappo's Blues Vol 1/02 - Hansen.flac").unlink()
+    (library / "Pappo/[1971] Pappo's Blues Vol 1/03 - Otro.flac").write_bytes(b"")
+    r = import_library(con, library)
+    assert (r["new"], r["deleted"], r["moved"]) == (1, 1, 0)
+
+
+def test_guess_root(con, library):
+    from core.importer import guess_root
+    assert guess_root(con) is None
+    import_library(con, library)
+    assert guess_root(con) == str(library)

@@ -1,32 +1,38 @@
 import sqlite3
 import sys
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QPoint, QRect, QSettings, QSize, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QPolygon, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication,
-                               QHeaderView, QInputDialog, QLabel, QLineEdit,
+                               QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                QPushButton, QSplitter, QStackedWidget,
                                QTableWidgetItem, QTreeWidgetItem,
                                QToolTip, QVBoxLayout, QWidget)
 
 from core import collection as col
+from core import stats
 from core.backup import BACKUP_DIR, backup_file, write_export
 from core.database import DB_PATH, connect
-from core.importer import MUSIC_ROOT
+from core.importer import guess_root
 from core.search import search
-from ui.cover_loader import CoverLoader, resolve_album, resolve_artist
+from ui.cover_loader import COVER_CACHE, CoverLoader, resolve_album, resolve_artist
 from ui.icons import icon
 from ui.library_sync import LibrarySync
 from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
+from ui.settings_dialog import SettingsDialog
 from ui.style import COVER_SIZE, EXCLUDED, HEADER_COVER, LINK, MUTED, ORANGE, STYLESHEET, format_duration
 from ui.widgets import DragGrid, DragTable, DragTree, PageHeader, PanelList, fade_in, link
 
 APP_ICON = Path(__file__).resolve().parent.parent / "assets" / "vostighard.svg"
 
 LIBRARY = 0   # panel row id of "Biblioteca"
+MOST_PLAYED = -1
+MOST_PLAYED_LIMIT = 100
+PLAYS_COLUMN = 5
 PAGE_ARTISTS, PAGE_ALBUMS, PAGE_TRACKS, PAGE_COLLECTION, PAGE_SEARCH = range(5)
 SEARCH_DELAY_MS = 250
 EXCLUDED_ROLE = Qt.UserRole + 1
@@ -68,13 +74,16 @@ def play_icon(size=12):
 
 
 class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
-    def __init__(self, db_path=DB_PATH, backup_dir=BACKUP_DIR, music_root=MUSIC_ROOT):
+    def __init__(self, db_path=DB_PATH, backup_dir=BACKUP_DIR, music_root=None, cover_cache=COVER_CACHE):
         super().__init__()
-        self.db_path, self.backup_dir, self.music_root = db_path, backup_dir, music_root
+        self.db_path, self.backup_dir = db_path, backup_dir
         self.sync = None
         backup_file(db_path, backup_dir)   # before connect() migrates anything
         self.con = connect(db_path)
-        self.covers = CoverLoader()
+        self.music_root = (music_root or QSettings("Vostighard", "Vostighard").value("music_root")
+                           or guess_root(self.con)
+                           or QStandardPaths.writableLocation(QStandardPaths.MusicLocation))
+        self.covers = CoverLoader(cover_cache)
         self.current_collection = None
         self.back_action = None
         self.table_rows = []
@@ -89,7 +98,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         empty.fill(QColor("#26262D"))
         self.empty_icon = QIcon(empty)
 
-        self.panel = PanelList(LIBRARY)
+        self.panel = PanelList({LIBRARY, MOST_PLAYED})
         self.panel.items_dropped.connect(self._on_items_dropped)
         self.panel.setObjectName("panel")
         self.panel.itemDoubleClicked.connect(lambda it: self._play_collection(it.data(Qt.UserRole)))
@@ -141,11 +150,21 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.btn_sync.setObjectName("secondary")
         self.btn_sync.setIcon(icon("refresh", MUTED, 14))
         self.btn_sync.setFocusPolicy(Qt.NoFocus)
-        self.btn_sync.setToolTip(f"Buscar cambios en {music_root}")
         self.btn_sync.clicked.connect(self._sync_library)
+        btn_settings = QPushButton()
+        btn_settings.setObjectName("secondary")
+        btn_settings.setIcon(icon("settings", MUTED, 16))
+        btn_settings.setToolTip("Configuración  (Ctrl+,)")
+        btn_settings.setFocusPolicy(Qt.NoFocus)
+        btn_settings.clicked.connect(self._open_settings)
+        QShortcut(QKeySequence("Ctrl+,"), self, activated=self._open_settings)
+        sync_row = QHBoxLayout()
+        sync_row.setSpacing(6)
+        sync_row.addWidget(self.btn_sync, 1)
+        sync_row.addWidget(btn_settings)
         new_lay.addWidget(self.sync_status)
         new_lay.addWidget(btn_new)
-        new_lay.addWidget(self.btn_sync)
+        new_lay.addLayout(sync_row)
         lay.addWidget(new_row)
 
         self.artist_grid = self._grid("artist")
@@ -171,11 +190,11 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.album_header.back.clicked.connect(lambda: self.back_action and self.back_action())
         self.album_header.link_activated.connect(lambda _href: self._go_to_artist(self.header_artist_id))
         self.album_header.add_action("Reproducir", "play", primary=True).clicked.connect(
-            lambda: self._play_item("album", self.header_album_id))
+            lambda: self.table_rows and self.engine.play(self.table_rows[0], self.table_rows))
         self.album_header.add_action("Cola", "queue").clicked.connect(
-            lambda: self._enqueue("album", self.header_album_id, False))
-        self.table = DragTable(0, 5, lambda row: self.table_rows[row]["id"])
-        self.table.setHorizontalHeaderLabels(["#", "Título", "Artista", "Álbum", "Duración"])
+            lambda: self.engine.enqueue(self.table_rows))
+        self.table = DragTable(0, 6, lambda row: self.table_rows[row]["id"])
+        self.table.setHorizontalHeaderLabels(["#", "Título", "Artista", "Álbum", "Duración", "Escuchas"])
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
@@ -192,7 +211,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         header.setHighlightSections(False)
         for column, mode in enumerate((QHeaderView.ResizeToContents, QHeaderView.Stretch,
                                        QHeaderView.Stretch, QHeaderView.Stretch,
-                                       QHeaderView.ResizeToContents)):
+                                       QHeaderView.ResizeToContents, QHeaderView.ResizeToContents)):
             header.setSectionResizeMode(column, mode)
         page_tracks = self._page(self.album_header, self.table)
 
@@ -263,6 +282,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.resize(1280, 780)
 
         self.engine.track_changed.connect(lambda _t: self._highlight_playing())
+        self.engine.listened.connect(self._on_listened)
         self.engine.stopped.connect(self._highlight_playing)
 
         self._refresh_panel(LIBRARY)
@@ -287,11 +307,12 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         if changed:
             fade_in(self.pages.currentWidget())
 
-    def _header_cover(self, header, key, resolve, owner):
+    def _header_cover(self, header, key, resolve, owner, folder):
         """Load a header cover; 'owner' tells whether the page still shows the same item."""
         header.set_cover(None)
         placeholder = self._placeholder(header.title.text()).pixmap(COVER_SIZE, COVER_SIZE)
-        self.covers.request(key, resolve, lambda pm: header.set_cover(pm or placeholder) if owner() else None)
+        self.covers.request(key, resolve, lambda pm: header.set_cover(pm or placeholder) if owner() else None,
+                            folder)
 
     def _fill_grid(self, grid, rows, kind, text, resolve):
         grid.clear()
@@ -306,6 +327,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
                 lambda row=row: resolve(row),
                 lambda pm, it=it, label=label: it.setIcon(
                     QIcon(pm) if pm is not None else self._placeholder(label)),
+                row["path"],
             )
 
     def _placeholder(self, text):
@@ -339,6 +361,9 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         library = QListWidgetItem(icon("library", MUTED, 18), "Biblioteca")
         library.setData(Qt.UserRole, LIBRARY)
         self.panel.addItem(library)
+        most_played = QListWidgetItem(icon("chart", MUTED, 18), "Más escuchados")
+        most_played.setData(Qt.UserRole, MOST_PLAYED)
+        self.panel.addItem(most_played)
         section = QListWidgetItem("COLECCIONES")
         section.setFlags(Qt.NoItemFlags)
         section.setForeground(QColor("#6E6A62"))
@@ -369,6 +394,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         cid = current.data(Qt.UserRole)
         if cid == LIBRARY:
             self._show_library()
+        elif cid == MOST_PLAYED:
+            self._show_most_played()
         else:
             self._show_collection(cid)
 
@@ -383,7 +410,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
 
     def _collection_menu(self, pos):
         it = self.panel.itemAt(pos)
-        if it is None or it.data(Qt.UserRole) in (LIBRARY, None):
+        if it is None or it.data(Qt.UserRole) is None or it.data(Qt.UserRole) <= 0:
             return
         cid = it.data(Qt.UserRole)
         name = it.text()
@@ -474,7 +501,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.artist_header.set_text(artist["name"], summary(
             plural(len(albums), "álbum", "álbumes"), tracks_summary(col.tracks_of_artist(self.con, artist_id))))
         self._header_cover(self.artist_header, f"artist:{artist_id}", lambda: resolve_artist(artist),
-                           lambda: self.header_artist_id == artist_id)
+                           lambda: self.header_artist_id == artist_id, artist["path"])
         self._fill_grid(self.album_grid, albums, "album",
                         lambda row: album_label(row["title"], row["year"]), resolve_album)
         self._set_page(PAGE_ALBUMS)
@@ -488,23 +515,36 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.header_album_id = album_id
         self.album_header.set_text(album["title"], summary(
             link("artist", artist["name"]), str(album["year"] or ""), tracks_summary(tracks)))
+        self.album_header.cover.show()
+        self.album_header.back.show()
         self._header_cover(self.album_header, f"album:{album_id}", lambda: resolve_album(album),
-                           lambda: self.header_album_id == album_id)
-        self._show_tracks(tracks, lambda: self._set_page(PAGE_ALBUMS))
+                           lambda: self.header_album_id == album_id, album["path"])
+        self._show_tracks(tracks, lambda: self._set_page(PAGE_ALBUMS), one_album=True)
+
+    def _show_most_played(self):
+        self.current_collection = None
+        self.header_album_id = None
+        ids = stats.most_played(self.con, MOST_PLAYED_LIMIT)
+        rows = [t for t in (col.track(self.con, i) for i in ids) if t is not None]
+        self.album_header.set_text("Más escuchados", tracks_summary(rows) if rows else
+                                   "Todavía no hay temas escuchados: cuentan a partir de los 30 segundos.")
+        self.album_header.cover.hide()
+        self.album_header.back.hide()
+        self._show_tracks(rows, None, one_album=False)
 
     def _go_to_album(self, album_id):
         self._go_to_artist(col.album(self.con, album_id)["artist_id"])
         self._show_album(album_id)
 
-    def _show_tracks(self, rows, back_action):
+    def _show_tracks(self, rows, back_action, one_album):
         self.table_rows = list(rows)
         self.back_action = back_action
-        single_album = len({t["album_id"] for t in rows}) <= 1
-        self.table.setColumnHidden(2, single_album)
-        self.table.setColumnHidden(3, single_album)
+        self.table.setColumnHidden(2, one_album)
+        self.table.setColumnHidden(3, one_album)
         self.table.setRowCount(len(rows))
+        plays = stats.of_tracks(self.con, [t["id"] for t in rows])
         for i, t in enumerate(rows):
-            values = [str(i + 1), t["title"], t["artist"], t["album"], format_duration(t["duration"])]
+            values = [str(i + 1), t["title"], t["artist"], t["album"], format_duration(t["duration"]), ""]
             for j, value in enumerate(values):
                 cell = QTableWidgetItem(value)
                 if j == 2:
@@ -514,8 +554,26 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
                     cell.setData(Qt.UserRole, t["album_id"])
                     cell.setForeground(QColor(LINK))
                 self.table.setItem(i, j, cell)
+            self._set_plays(i, plays.get(t["id"]))
         self._highlight_playing()
         self._set_page(PAGE_TRACKS)
+
+    def _set_plays(self, row, played):
+        cell = self.table.item(row, PLAYS_COLUMN)
+        if played is None:
+            cell.setText("")
+            cell.setToolTip("Nunca escuchado")
+            return
+        count, last = played
+        cell.setText(str(count))
+        cell.setForeground(QColor(MUTED))
+        cell.setToolTip(f"Última vez: {datetime.fromtimestamp(last):%d/%m/%Y %H:%M}" if last else "")
+
+    def _on_listened(self, track):
+        played = stats.of_tracks(self.con, [track["id"]]).get(track["id"])
+        for row, t in enumerate(self.table_rows):
+            if t["id"] == track["id"]:
+                self._set_plays(row, played)
 
     def _table_clicked(self, row, column):
         if column not in (2, 3) or _selecting():
@@ -938,13 +996,39 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             self.engine.enqueue(tracks)
 
     def _play_collection(self, cid):
-        if cid in (LIBRARY, None):
+        if cid is None or cid <= 0:
             return
         pool = col.tracks(self.con, cid)
         if not pool:
             self.np_sub.setText("Esa colección está vacía")
             return
         self.engine.play(None, pool, cid)
+
+    # ----- settings -----
+
+    def _open_settings(self):
+        dialog = SettingsDialog(self, self.music_root, self.backup_dir, self._clear_covers)
+        if dialog.exec() != SettingsDialog.Accepted:
+            return
+        dialog.save()
+        folder = dialog.folder.text()
+        if folder and folder != str(self.music_root):
+            self.music_root = folder
+            self._sync_library()
+
+    def _clear_covers(self):
+        self.covers.clear()
+        self._placeholders.clear()
+
+    def _startup_tasks(self):
+        """After the window is shown: first run asks for the music folder; otherwise maybe sync."""
+        empty = self.con.execute("SELECT COUNT(*) FROM tracks").fetchone()[0] == 0
+        if empty:
+            self.sync_status.setText("Elegí tu carpeta de música en Configuración.")
+            self.sync_status.show()
+            self._open_settings()
+        elif QSettings("Vostighard", "Vostighard").value("sync_on_start", "false") == "true":
+            self._sync_library()
 
     # ----- library sync -----
 
@@ -972,7 +1056,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
     def _library_synced(self, result):
         changes = summary(plural(result["new"], "nuevo", "nuevos"),
                           plural(result["updated"], "actualizado", "actualizados"),
-                          plural(result["deleted"], "borrado", "borrados"))
+                          plural(result["deleted"], "borrado", "borrados"),
+                          plural(result["moved"], "movido", "movidos") if result["moved"] else "")
         self.sync_status.setText(f"Listo: {changes}")
         self.covers.cache.clear()
         self._refresh_panel(self._panel_id())
@@ -1012,6 +1097,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             self._refresh_panel(view)
             self._show_collection(view)
 
+        if settings.value("resume_enabled", "true") != "true":
+            return
         track = col.track(self.con, int(settings.value("resume/track_id", 0)))
         if track is None:
             return
@@ -1042,4 +1129,5 @@ def main():
     app.setStyleSheet(STYLESHEET)
     window = Window()
     window.show()
+    QTimer.singleShot(0, window._startup_tasks)
     sys.exit(app.exec())

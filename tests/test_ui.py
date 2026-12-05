@@ -59,7 +59,8 @@ def window(qapp, tmp_path, audio_root):
     con = connect(db)
     import_library(con, audio_root)
     con.close()
-    w = Window(db_path=db, backup_dir=tmp_path / "backups", music_root=audio_root)
+    w = Window(db_path=db, backup_dir=tmp_path / "backups", music_root=audio_root,
+               cover_cache=tmp_path / "covers")
     w.engine.player["ao"] = "null"
     w.cid = col.create(w.con, "Rock")
     col.add(w.con, w.cid, "artist", artist_id(w, "Almendra"))
@@ -167,8 +168,9 @@ def test_drag_artists_to_a_collection_and_to_empty_space(window, monkeypatch):
     assert {kind for kind, _ in decode_items(mime)} == {"artist"}
 
     assert not drop_on_panel(window, mime, row=0)          # "Biblioteca" rejects drops
-    assert not drop_on_panel(window, mime, row=1)          # "COLECCIONES" section label
-    assert drop_on_panel(window, mime, row=2)              # "Rock"
+    assert not drop_on_panel(window, mime, row=1)          # "Más escuchados"
+    assert not drop_on_panel(window, mime, row=2)          # "COLECCIONES" section label
+    assert drop_on_panel(window, mime, row=3)              # "Rock"
     assert len(col.items(window.con, window.cid)[0]) == 2
 
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("Nueva", True)))
@@ -277,3 +279,49 @@ def test_sync_button_imports_new_album_in_background(window, audio_root):
         assert list((window.backup_dir).glob("vostighard-*.db"))
     finally:
         shutil.rmtree(new_album.parent)
+
+
+def test_listened_track_counts_in_table_and_most_played(window):
+    from ui.window import MOST_PLAYED, PLAYS_COLUMN
+    window._go_to_album(album_id(window, "Almendra II"))
+    window._table_double_clicked(0, 0)
+    first = window.table_rows[0]
+    assert window.table.item(0, PLAYS_COLUMN).text() == ""
+    assert wait_for(lambda: window.engine.current["id"] != first["id"], timeout=SECONDS + 3)
+    assert window.table.item(0, PLAYS_COLUMN).text() == "1"
+
+    window._refresh_panel(MOST_PLAYED)
+    window._show_most_played()
+    assert [t["id"] for t in window.table_rows] == [first["id"]]
+    assert not window.album_header.cover.isVisible() and not window.table.isColumnHidden(2)
+
+
+def test_cover_thumbnails_are_cached_on_disk(qapp, tmp_path):
+    from PySide6.QtGui import QColor, QImage
+    from ui.cover_loader import CoverLoader
+    album, empty = tmp_path / "album", tmp_path / "sin tapa"
+    album.mkdir()
+    empty.mkdir()
+    picture = QImage(600, 400, QImage.Format_RGB32)
+    picture.fill(QColor("red"))
+    picture.save(str(album / "cover.jpg"))
+    calls = []
+
+    def load(folder):
+        loader = CoverLoader(tmp_path / "cache")
+        got = {}
+        for key, path in (("album:1", album), ("album:2", empty)):
+            loader.request(key, lambda path=path: calls.append(path) or (path / "cover.jpg" if path == album else None),
+                           lambda pm, key=key: got.__setitem__(key, pm), path)
+        assert wait_for(lambda: len(got) == 2)
+        loader.shutdown()
+        return got
+
+    first = load(album)
+    assert first["album:1"] is not None and first["album:2"] is None and len(calls) == 2
+    second = load(album)
+    assert second["album:1"].width() == first["album:1"].width() and second["album:2"] is None
+    assert len(calls) == 2                       # nothing resolved again
+    (album / "back.jpg").write_bytes(b"")        # the folder changed: read it again
+    load(album)
+    assert len(calls) == 3

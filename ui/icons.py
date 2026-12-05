@@ -85,6 +85,20 @@ def _draw(name, color, size):
         p.setPen(Qt.NoPen)
         p.setBrush(color)
         _triangle(path, s * 0.44, s * 0.10, s * 0.20, s * 0.24)
+    elif name == "settings":
+        p.translate(s * 0.5, s * 0.5)
+        for _ in range(8):
+            tooth = QPainterPath()
+            tooth.addRoundedRect(QRectF(-s * 0.07, -s * 0.40, s * 0.14, s * 0.16), 1, 1)
+            p.drawPath(tooth)
+            p.rotate(45)
+        ring = QPainterPath()
+        ring.addEllipse(QPointF(0, 0), s * 0.29, s * 0.29)
+        ring.addEllipse(QPointF(0, 0), s * 0.12, s * 0.12)
+        p.drawPath(ring)
+    elif name == "chart":
+        for i, height in enumerate((0.30, 0.56, 0.42)):
+            path.addRoundedRect(QRectF(s * (0.20 + i * 0.22), s * (0.80 - height), s * 0.14, s * height), 1, 1)
     elif name == "volume":
         path.addRect(QRectF(s * 0.16, s * 0.38, s * 0.16, s * 0.24))
         path.moveTo(s * 0.30, s * 0.38)
