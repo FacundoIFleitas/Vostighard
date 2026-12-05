@@ -7,7 +7,9 @@ import shutil
 import sys
 
 from core.backup import BACKUP_DIR, backup_file
-from core.database import DB_PATH
+from core.database import database_path
+
+DB_PATH = database_path()
 
 backups = sorted(BACKUP_DIR.glob("vostighard-*.db"), reverse=True)
 if len(sys.argv) == 1:

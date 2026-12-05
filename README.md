@@ -9,17 +9,27 @@ Gestor y reproductor de música para escritorio (Linux), pensado para biblioteca
 - **Teclas multimedia** del teclado y control desde el escritorio (MPRIS).
 - Búsqueda, estadísticas de escucha, ecualizador opcional y copias de seguridad automáticas.
 
-## Requisitos
+## Instalación
 
-- Linux con escritorio (probado en Ubuntu).
-- Python 3.11 o más nuevo.
-- La biblioteca de mpv del sistema:
+### Opción 1: paquete para Ubuntu (recomendada)
+
+Descargá `vostighard_<versión>_all.deb` desde la sección **Releases** del repositorio e instalalo con:
+
+```bash
+sudo apt install ./vostighard_0.2.0_all.deb
+```
+
+`apt` instala también lo que haga falta (Python, Qt y mpv de Ubuntu). Después, Vostighard aparece en el menú de aplicaciones, o se abre con el comando `vostighard`. Para desinstalarlo: `sudo apt remove vostighard` (tu biblioteca, colecciones y configuración no se borran).
+
+Probado en Ubuntu 26.04.
+
+### Opción 2: desde el código
+
+Requisitos: Linux con escritorio, Python 3.11 o más nuevo, y:
 
 ```bash
 sudo apt install libmpv2 python3-venv git
 ```
-
-## Instalación
 
 1. Descargá el proyecto y entrá a la carpeta:
 
@@ -92,7 +102,7 @@ Cuando agregues, cambies o borres música, tocá **Actualizar biblioteca** (abaj
 
 Un tema cuenta como **escuchado** si sonó 30 segundos, o la mitad si es más corto.
 
-**Cola.** El botón **Cola** muestra el historial, lo que suena y lo que viene. Lo que agregues con "Reproducir a continuación" o "Agregar a la cola" tiene prioridad sobre el modo.
+**Cola.** El botón **Cola** muestra el historial, lo que suena y lo que viene. Lo que agregues con "Reproducir a continuación" o "Agregar a la cola" tiene prioridad sobre el modo, y se puede reordenar arrastrándolo dentro de la cola.
 
 **Búsqueda.** **Ctrl+F**. Busca en artistas, discos y temas sin importar mayúsculas ni acentos ("charly garcia" encuentra "García"), y cada palabra puede estar en cualquiera de ellos.
 
@@ -117,6 +127,7 @@ Un tema cuenta como **escuchado** si sonó 30 segundos, o la mitad si es más co
 - **Bit-perfect** (botón en la barra): deja fijo el volumen de la app en 100, para que la señal llegue sin modificar a la placa. El volumen se maneja desde el sistema o los auriculares.
 - **Indicador de formato** (debajo del título): muestra el formato del archivo y, si el sistema lo está convirtiendo a otra frecuencia antes de la placa, lo avisa.
 - **Ecualizador** (botón **EQ**): 10 bandas con ajustes predefinidos. Viene apagado: ecualizar modifica la señal, así que Bit-perfect lo pone en pausa. Para no saturar, baja el volumen general tanto como la banda más subida.
+- **Normalización de volumen** (Configuración): iguala el volumen entre temas (**Por tema**) o entre discos respetando las diferencias dentro de cada uno (**Por álbum**). La primera vez mide toda la biblioteca en segundo plano, con el estándar EBU R128 (unos minutos cada mil temas); después, solo lo nuevo. Nunca sube un tema más de lo que permite su pico, así que no satura. Como modifica la señal, Bit-perfect la pone en pausa. El ajuste aplicado se ve en el indicador de formato (por ejemplo "−6,2 dB").
 
 ### Si el indicador avisa que el sistema convierte la frecuencia
 
@@ -152,7 +163,8 @@ Se ejecutan desde la carpeta del proyecto con `.venv/bin/python -m tools.<nombre
 
 | Herramienta | Para qué sirve |
 |---|---|
-| `install_desktop` | Agrega Vostighard al menú de aplicaciones |
+| `install_desktop` | Agrega Vostighard al menú de aplicaciones (instalación desde el código) |
+| `build_deb` | Arma el paquete `.deb` en la carpeta `dist/` |
 | `restore_backup [n]` | Lista o restaura copias de seguridad |
 | `export_collections [archivo.json]` | Exporta las colecciones a JSON |
 | `import_collections archivo.json` | Recrea colecciones desde un JSON exportado |
@@ -165,7 +177,7 @@ También se puede sincronizar la biblioteca sin abrir la app: `.venv/bin/python 
 
 | Qué | Dónde |
 |---|---|
-| Base de datos | `vostighard.db`, en la carpeta del proyecto |
+| Base de datos | `~/.local/share/vostighard/vostighard.db` |
 | Configuración | `~/.config/Vostighard/Vostighard.conf` |
 | Copias de seguridad | `~/.local/share/vostighard/backups` |
 | Miniaturas de portadas | `~/.cache/vostighard/covers` (se pueden borrar desde Configuración) |

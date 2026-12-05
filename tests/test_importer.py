@@ -192,3 +192,22 @@ def test_guess_root(con, library):
     assert guess_root(con) is None
     import_library(con, library)
     assert guess_root(con) == str(library)
+
+
+def test_old_database_next_to_the_code_moves_to_the_data_folder(tmp_path):
+    from core.database import database_path
+    legacy, target = tmp_path / "proyecto" / "vostighard.db", tmp_path / "datos" / "vostighard.db"
+    legacy.parent.mkdir()
+    legacy.write_bytes(b"base vieja")
+    assert database_path(legacy, target) == target
+    assert target.read_bytes() == b"base vieja" and not legacy.exists()
+    legacy.write_bytes(b"otra")                       # never overwrites an existing database
+    database_path(legacy, target)
+    assert target.read_bytes() == b"base vieja"
+
+
+def test_first_run_creates_the_data_folder(tmp_path):
+    from core.database import connect, database_path
+    target = database_path(tmp_path / "no-hay", tmp_path / "nuevo" / "datos" / "vostighard.db")
+    connect(target).close()
+    assert target.exists()

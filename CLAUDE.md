@@ -20,14 +20,16 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 - Estilo visual: oscuro con naranja apagado (`#D9822B` sobre `#16161A`), nada fluorescente.
 
 ## Estructura
-- `core/`: scanner.py, importer.py (sync: adds, re-reads by mtime, deletes missing, carries collections/weights/plays over to moved items with the same names; guess_root), search.py (accent/case-insensitive), stats.py (play_stats), database.py (SQLite, automatic migration), collection.py, modes.py, weights.py, covers.py
-- `player/`: audio_output.py (real device rate from /proc/asound, file format), play_order.py (PlayOrder: history, queue, mode; no audio, fully tested), engine.py (mpv + gapless preload + weights + plays), equalizer.py (10 bands -> mpv af lavfi graph, presets), mpris.py (media keys)
+- `core/`: scanner.py, importer.py (sync: adds, re-reads by mtime, deletes missing, carries collections/weights/plays over to moved items with the same names; guess_root), search.py (accent/case-insensitive), stats.py (play_stats), loudness.py (EBU R128 per track, track/album gain), database.py (SQLite, automatic migration), collection.py, modes.py, weights.py, covers.py
+- `player/`: audio_output.py (real device rate from /proc/asound, file format), play_order.py (PlayOrder: history, queue, mode; no audio, fully tested), engine.py (mpv + gapless preload + weights + plays), equalizer.py (10 bands -> mpv af lavfi graph, presets), analyzer.py (LoudnessAnalyzer: silent mpv instances measuring loudness), mpris.py (media keys)
 - `ui/`: window.py (main window: panel, grids, table, tree), player_bar.py (PlayerBarMixin), queue_panel.py (QueuePanelMixin), cover_loader.py (thumbnails cached in ~/.cache/vostighard/covers, keyed by folder mtime), library_sync.py (sync on a QThread), settings_dialog.py, equalizer_dialog.py, widgets.py (drag views, PageHeader, fade), icons.py (QPainter icons), style.py
-- `tools/`: run with `python -m tools.<name>` (audio_check, check_covers, install_desktop)
+- `tools/`: run with `python -m tools.<name>` (audio_check, check_covers, install_desktop, build_deb, restore_backup, export/import_collections)
 - `assets/`: app icon
 - `tests/`: pytest (`python -m pytest`), uses a temporary database
 - Dependencias: `requirements.txt` usa PySide6-Essentials (no el PySide6 completo, que pesa 3 veces más). Probado con Python 3.11 y 3.14.
-- `main.py`: entry point. `import_library.py [folder]`: syncs the database. `vostighard.db` is ignored by Git.
+- `main.py`: entry point. `import_library.py [folder]`: syncs the database. Version in `core/__init__.py`.
+- Data: database in `~/.local/share/vostighard/vostighard.db` (`database_path()` moves the old one from the project folder once), backups next to it, settings in QSettings, thumbnails in `~/.cache/vostighard`. Nothing is written next to the code (the .deb installs it read-only in /usr/share/vostighard).
+- Package: `python -m tools.build_deb` -> `dist/vostighard_<version>_all.deb`, depends on Ubuntu's python3-pyside6.*, python3-mpv, python3-mutagen, python3-dbus-next, libmpv2 and Qt image plugins (tested with those exact versions).
 
 ## Notas técnicas
 - mpv necesita `LC_NUMERIC=C`; Qt lo cambia al crear la QApplication, por eso el Engine lo fija antes de crear mpv (si no, segfault con locale es_ES).
@@ -35,10 +37,11 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 - Gapless: el Engine mantiene en mpv [tema actual, siguiente precargado] y reconoce las transiciones por `playlist_entry_id` (evento start-file). `PlayOrder.peek()` siempre coincide con `advance()` (hay una prueba al azar que lo verifica). `gapless-audio=weak` a propósito: `yes` remuestrearía todo a la frecuencia del primer tema.
 - Botón "Bit-perfect" = volumen de mpv fijo en 100.
 - Ecualizador: propiedad `af` de mpv con `@eq:lavfi=[volume=-XdB,equalizer=...]`; la preamplificación baja tanto como la banda más subida (no satura). Apagado por defecto; Bit-perfect lo pone en pausa. No cambia la frecuencia de salida.
+- Normalización: ganancia por archivo con la opción `volume-gain` en `loadfile` (no contagia al siguiente; gapless intacto). Medición: mpv con `keep-open=always`, `ao=null` untimed, `af=@m:lavfi=[ebur128=metadata=1:peak=sample]`; se cargan los archivos con `pause=no` (keep-open deja pausado), se espera por sondeo `eof-reached` con el `playlist_entry_id` correcto (un observador no ve true -> true) y se lee `_get_property("af-metadata/m")` (es propiedad, no opción). Coincide con ffmpeg.
 - `loadfile` de python-mpv hay que llamarlo con argumentos por nombre (`url=`, `flags=`) para obtener el `playlist_entry_id`.
 
 ## Estado actual
-Funciona: escáner, colecciones (con exclusiones de discos/temas dentro de un artista), árbol, reproducción, modos, pesos, volumen, MPRIS (con portada y Raise), cola con historial y "A continuación", clic derecho en todos lados, portadas incrustadas, resaltado del tema que suena, arrastrar y soltar a colecciones, lanzador .desktop, backups automáticos y exportación de colecciones, pulido visual (íconos, encabezados con portada), recordar estado al cerrar (modo, colección, tema y posición, en pausa), búsqueda Ctrl+F, botón "Actualizar biblioteca" en segundo plano, Configuración (carpeta de música, buscar cambios al abrir, retomar, backups, borrar caché), estadísticas de escucha ("Escuchas" y "Más escuchados"), identidad de temas/álbumes/artistas movidos o renombrados, caché de portadas en disco, ecualizador de 10 bandas (botón EQ).
+Funciona: escáner, colecciones (con exclusiones de discos/temas dentro de un artista), árbol, reproducción, modos, pesos, volumen, MPRIS (con portada y Raise), cola con historial y "A continuación", clic derecho en todos lados, portadas incrustadas, resaltado del tema que suena, arrastrar y soltar a colecciones, lanzador .desktop, backups automáticos y exportación de colecciones, pulido visual (íconos, encabezados con portada), recordar estado al cerrar (modo, colección, tema y posición, en pausa), búsqueda Ctrl+F, botón "Actualizar biblioteca" en segundo plano, Configuración (carpeta de música, buscar cambios al abrir, retomar, backups, borrar caché), estadísticas de escucha ("Escuchas" y "Más escuchados"), identidad de temas/álbumes/artistas movidos o renombrados, caché de portadas en disco, ecualizador de 10 bandas (botón EQ), normalización de volumen (por tema/álbum), reordenar la cola arrastrando, paquete .deb, licencia MIT.
 
 ## Pendientes anotados
 Ninguno por ahora. README.md (en español, para usuarios) explica instalación y uso: mantenerlo al día cuando cambie algo visible.

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication,
 from core import collection as col
 from core import stats
 from core.backup import BACKUP_DIR, backup_file, write_export
-from core.database import DB_PATH, connect
+from core.database import connect, database_path
 from core.importer import guess_root
 from core.search import search
 from ui.cover_loader import COVER_CACHE, CoverLoader, resolve_album, resolve_artist
@@ -75,8 +75,9 @@ def play_icon(size=12):
 
 
 class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
-    def __init__(self, db_path=DB_PATH, backup_dir=BACKUP_DIR, music_root=None, cover_cache=COVER_CACHE):
+    def __init__(self, db_path=None, backup_dir=BACKUP_DIR, music_root=None, cover_cache=COVER_CACHE):
         super().__init__()
+        db_path = db_path or database_path()
         self.db_path, self.backup_dir = db_path, backup_dir
         self.sync = None
         self.analyzer = None

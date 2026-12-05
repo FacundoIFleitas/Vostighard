@@ -1,7 +1,18 @@
+import shutil
 import sqlite3
 from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parent.parent / "vostighard.db"
+DATA_DIR = Path.home() / ".local" / "share" / "vostighard"
+DB_PATH = DATA_DIR / "vostighard.db"
+LEGACY_DB_PATH = Path(__file__).resolve().parent.parent / "vostighard.db"   # before 0.2: next to the code
+
+
+def database_path(legacy=LEGACY_DB_PATH, target=DB_PATH):
+    """The user's database, moved once from the project folder where older versions kept it."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists() and legacy.exists():
+        shutil.move(legacy, target)
+    return target
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS artists (
@@ -81,8 +92,8 @@ _RENAMED_COLUMNS = {
 }
 
 
-def connect(path=DB_PATH):
-    con = sqlite3.connect(path)
+def connect(path=None):
+    con = sqlite3.connect(path or database_path())
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     _migrate(con)
