@@ -1,0 +1,200 @@
+"""Window tests with real (generated) audio, no sound, no D-Bus, isolated settings."""
+import math
+import os
+import struct
+import time
+import wave
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QCoreApplication, QPointF, QSettings, Qt  # noqa: E402
+from PySide6.QtGui import QDragMoveEvent, QDropEvent  # noqa: E402
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu  # noqa: E402
+
+from core import collection as col  # noqa: E402
+from core.database import connect  # noqa: E402
+from core.importer import import_library  # noqa: E402
+import ui.player_bar  # noqa: E402
+from ui.widgets import decode_items  # noqa: E402
+
+SECONDS = 3
+
+
+def write_tone(path, seconds=SECONDS, rate=44100, freq=440):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    frames = b"".join(struct.pack("<hh", s, s) for s in (
+        int(8000 * math.sin(2 * math.pi * freq * n / rate)) for n in range(rate * seconds)))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(frames)
+
+
+@pytest.fixture(scope="session")
+def audio_root(tmp_path_factory):
+    root = tmp_path_factory.mktemp("lib") / "Musica"
+    for artist, albums in {"Almendra": ["[1969] Almendra", "[1970] Almendra II"],
+                           "Pescado Rabioso": ["[1973] Artaud"]}.items():
+        for album in albums:
+            for n in range(1, 5):
+                write_tone(root / artist / album / f"0{n} - Tema {n}.wav", freq=220 * n)
+    return root
+
+
+@pytest.fixture(scope="session")
+def qapp(tmp_path_factory):
+    QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, str(tmp_path_factory.mktemp("settings")))
+    ui.player_bar.Mpris = None
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(qapp, tmp_path, audio_root):
+    from ui.window import Window
+    db = tmp_path / "v.db"
+    con = connect(db)
+    import_library(con, audio_root)
+    con.close()
+    w = Window(db_path=db, backup_dir=tmp_path / "backups")
+    w.engine.player["ao"] = "null"
+    w.cid = col.create(w.con, "Rock")
+    col.add(w.con, w.cid, "artist", artist_id(w, "Almendra"))
+    w._refresh_panel(0)
+    yield w
+    w.close()
+
+
+def wait(seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        QCoreApplication.processEvents()
+        time.sleep(0.01)
+
+
+def wait_for(condition, timeout=5):
+    end = time.time() + timeout
+    while time.time() < end:
+        QCoreApplication.processEvents()
+        if condition():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def artist_id(w, name):
+    return w.con.execute("SELECT id FROM artists WHERE name = ?", (name,)).fetchone()[0]
+
+
+def album_id(w, title):
+    return w.con.execute("SELECT id FROM albums WHERE title = ?", (title,)).fetchone()[0]
+
+
+def test_backup_on_start(window, tmp_path):
+    assert list((tmp_path / "backups").glob("vostighard-*.db"))
+
+
+@pytest.mark.parametrize("mode", ["decay", "shuffle", "sequential"])
+def test_playing_a_collection_fills_the_queue(window, mode):
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData(mode))
+    window._play_collection(window.cid)
+    window.dock.show()
+    assert wait_for(lambda: window.queue_list.count() > 1)
+    assert "current" in window.queue_states
+    assert window.engine.current["artist"] == "Almendra"
+
+
+def test_queued_track_plays_next(window):
+    window._play_collection(window.cid)
+    artaud = col.tracks_of_album(window.con, album_id(window, "Artaud"))[0]
+    window._enqueue("track", artaud["id"], play_next=True)
+    window.engine.next()
+    assert window.engine.current["id"] == artaud["id"]
+
+
+def test_natural_transition_is_preloaded(window):
+    album = col.tracks_of_album(window.con, album_id(window, "Almendra"))
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("sequential"))
+    window.engine.play(album[0], album)
+    assert wait_for(lambda: len(window.engine.player.playlist) == 2)
+    assert window.engine.player.playlist[1]["filename"] == album[1]["path"]
+    assert wait_for(lambda: window.engine.current["id"] == album[1]["id"], timeout=SECONDS + 3)
+    assert wait_for(lambda: window.engine.player.playlist[-1]["filename"] == album[2]["path"])
+
+
+def test_playing_track_is_highlighted(window):
+    window._go_to_album(album_id(window, "Almendra II"))
+    window._table_double_clicked(2, 0)
+    assert window.table.item(2, 1).font().bold()
+    assert not window.table.item(0, 1).font().bold()
+    window.engine.next()
+    assert window.table.item(3, 1).font().bold() and not window.table.item(2, 1).font().bold()
+
+
+def test_excluding_an_album_updates_tree_count_and_engine(window):
+    from ui.window import EXCLUDED_ROLE
+    window._play_collection(window.cid)
+    window._show_collection(window.cid)
+    assert "(8 temas)" in window.collection_title.text()
+    col.exclude(window.con, window.cid, "album", album_id(window, "Almendra II"))
+    window._collection_changed(window.cid)
+    assert "(4 temas)" in window.collection_title.text()
+    assert len(window.engine.tracks) == 4
+    album_item = window.tree.topLevelItem(0).child(1)
+    assert album_item.data(0, EXCLUDED_ROLE) == "self"
+
+
+def drop_on_panel(window, mime, row=None):
+    panel = window.panel
+    if row is None:
+        pos = QPointF(20, panel.viewport().height() - 5)
+    else:
+        pos = QPointF(panel.visualItemRect(panel.item(row)).center())
+    panel.dragMoveEvent(QDragMoveEvent(pos.toPoint(), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier))
+    event = QDropEvent(pos, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+    panel.dropEvent(event)
+    return event.isAccepted()
+
+
+def test_drag_artists_to_a_collection_and_to_empty_space(window, monkeypatch):
+    window._show_library()
+    for i in range(window.artist_grid.count()):
+        window.artist_grid.item(i).setSelected(True)
+    mime = window.artist_grid.mimeData(window.artist_grid.selectedItems())
+    assert {kind for kind, _ in decode_items(mime)} == {"artist"}
+
+    assert not drop_on_panel(window, mime, row=0)          # "Biblioteca" rejects drops
+    assert drop_on_panel(window, mime, row=1)              # "Rock"
+    assert len(col.items(window.con, window.cid)[0]) == 2
+
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("Nueva", True)))
+    assert drop_on_panel(window, mime)
+    assert len(col.items(window.con, col.create(window.con, "Nueva"))[0]) == 2
+
+
+def test_grids_allow_dragging(window):
+    for view in (window.artist_grid, window.album_grid, window.table, window.tree):
+        assert view.dragEnabled()
+
+
+def test_remove_from_collection_menu(window):
+    almendra_ii = album_id(window, "Almendra II")
+    menu = QMenu()
+    sub = window._remove_from_collection_menu(menu, "album", almendra_ii)
+    assert [a.text() for a in sub.actions()] == ["Rock"]
+    window._take_out_of_collection("album", almendra_ii, window.cid)
+    menu = QMenu()
+    sub = window._remove_from_collection_menu(menu, "album", almendra_ii)
+    assert not sub.isEnabled()
+    assert len(col.tracks(window.con, window.cid)) == 4
+
+
+def test_bit_perfect_fixes_volume_and_restores_it(window):
+    window.btn_bit_perfect.setChecked(False)
+    window.volume.setValue(60)
+    window.btn_bit_perfect.setChecked(True)
+    assert window.engine.player.volume == 100 and not window.volume.isEnabled()
+    window.btn_bit_perfect.setChecked(False)
+    assert window.engine.player.volume == 60 and window.volume.value() == 60
