@@ -185,3 +185,7 @@ ui/       interfaz en PySide6
 tools/    herramientas de línea de comandos
 tests/    pruebas (pytest)
 ```
+
+## Licencia
+
+MIT: podés usar, copiar, modificar y distribuir Vostighard libremente, manteniendo el aviso de copyright. Ver [LICENSE](LICENSE).
