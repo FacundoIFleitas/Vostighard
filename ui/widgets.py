@@ -285,3 +285,45 @@ def fade_in(widget):
     animation.setEasingCurve(QEasingCurve.OutCubic)
     animation.finished.connect(lambda: widget.graphicsEffect() is effect and widget.setGraphicsEffect(None))
     animation.start(QAbstractAnimation.DeleteWhenStopped)
+
+
+class QueueList(QListWidget):
+    """Queue panel list. Rows inside movable_rows (a range) can be dragged to reorder them;
+    emits moved(source_row, target_row) and leaves rebuilding the list to the owner."""
+
+    moved = Signal(int, int)
+
+    def __init__(self):
+        super().__init__()
+        self.movable_rows = range(0)
+        self.setDragDropMode(QAbstractItemView.InternalMove)
+        self.setDefaultDropAction(Qt.MoveAction)
+        self.setDropIndicatorShown(True)
+
+    def _target_row(self, pos):
+        """Row the dragged item would take, or None outside the movable block."""
+        rows = self.movable_rows
+        index = self.indexAt(pos)
+        if not index.isValid():
+            return None
+        row = index.row()
+        if row not in rows:
+            return None
+        return row
+
+    def startDrag(self, actions):
+        if self.currentRow() in self.movable_rows:
+            super().startDrag(actions)
+
+    def dragMoveEvent(self, e):
+        super().dragMoveEvent(e)
+        if e.source() is not self or self._target_row(e.position().toPoint()) is None:
+            e.ignore()
+
+    def dropEvent(self, e):
+        target = self._target_row(e.position().toPoint())
+        source = self.currentRow()
+        e.setDropAction(Qt.IgnoreAction)   # the owner rebuilds the list from the new order
+        e.accept()
+        if target is not None and source in self.movable_rows and target != source:
+            self.moved.emit(source, target)

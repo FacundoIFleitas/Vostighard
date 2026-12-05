@@ -106,6 +106,13 @@ class PlayOrder:
                 return True
         return False
 
+    def move_queued(self, source, target):
+        """Move queue[source] so it ends up at index 'target'. False if an index is invalid."""
+        if not (0 <= source < len(self.queue) and 0 <= target < len(self.queue)):
+            return False
+        self.queue.insert(target, self.queue.pop(source))
+        return True
+
     def view(self):
         """[(track or header text, state)].
 

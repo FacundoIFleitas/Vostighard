@@ -125,3 +125,17 @@ def test_peek_always_matches_what_advance_plays(mode):
             order.update_tracks(rng.sample(pool, rng.randint(1, 30)))
         else:
             order.mode.register(order.current) if order.mode else None
+
+
+def test_move_queued_reorders_and_changes_what_comes_next():
+    order = PlayOrder()
+    pool = [{"id": i} for i in range(10)]
+    order.start(pool, pool[0])
+    order.enqueue([pool[5], pool[6], pool[7]])
+    assert order.move_queued(2, 0)
+    assert [t["id"] for t in order.queue] == [7, 5, 6]
+    assert order.peek()["id"] == 7
+    assert order.move_queued(0, 2)
+    assert [t["id"] for t in order.queue] == [5, 6, 7]
+    assert not order.move_queued(0, 3) and not order.move_queued(-1, 0)
+    assert order.advance()["id"] == 5

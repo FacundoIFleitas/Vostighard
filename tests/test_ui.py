@@ -127,6 +127,7 @@ def test_natural_transition_is_preloaded(window):
 
 
 def test_playing_track_is_highlighted(window):
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("sequential"))
     window._go_to_album(album_id(window, "Almendra II"))
     window._table_double_clicked(2, 0)
     assert window.table.item(2, 1).font().bold()
@@ -349,3 +350,28 @@ def test_equalizer_applies_live_and_pauses_with_bit_perfect(window):
     dialog.enabled.setChecked(False)
     assert wait_for(lambda: window.engine.player.af == [], timeout=2)
     dialog.close()
+
+
+def test_queue_rows_can_be_reordered_by_dropping(window):
+    tracks = col.tracks(window.con, window.cid)
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("shuffle"))
+    window.engine.play(tracks[0], tracks, window.cid)
+    window.engine.enqueue(tracks[1:4])
+    window.dock.show()
+    window._refresh_queue()
+    q = window.queue_list
+    rows = list(q.movable_rows)
+    assert [window.queue_rows[r]["id"] for r in rows] == [t["id"] for t in tracks[1:4]]
+
+    q.setCurrentRow(rows[-1])
+    pos = q.visualItemRect(q.item(rows[0])).center()
+    q.dropEvent(QDropEvent(QPointF(pos), Qt.MoveAction, q.model().mimeData([q.currentIndex()]),
+                           Qt.LeftButton, Qt.NoModifier))
+    assert [t["id"] for t in window.engine.order.queue] == [tracks[3]["id"], tracks[1]["id"], tracks[2]["id"]]
+    assert wait_for(lambda: window.engine.player.playlist[-1]["filename"] == tracks[3]["path"])
+    assert window.queue_rows[q.movable_rows.start]["id"] == tracks[3]["id"]
+
+    q.setCurrentRow(window.queue_rows.index(window.engine.current))   # the current track cannot move
+    q.dropEvent(QDropEvent(QPointF(pos), Qt.MoveAction, q.model().mimeData([q.currentIndex()]),
+                           Qt.LeftButton, Qt.NoModifier))
+    assert window.engine.order.queue[0]["id"] == tracks[3]["id"]

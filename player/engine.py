@@ -157,6 +157,10 @@ class Engine(QObject):
         if self.order.dequeue(track):
             self._queue_edited()
 
+    def move_queued(self, source, target):
+        if self.order.move_queued(source, target):
+            self._queue_edited()
+
     def set_mode(self, name):
         self.order.set_mode(name, self._saved_weights() if name == "decay" else None)
         self._queue_edited()

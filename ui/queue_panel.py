@@ -1,9 +1,10 @@
 import html
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import QDockWidget, QLabel, QListWidget, QListWidgetItem, QMenu, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDockWidget, QLabel, QListWidgetItem, QMenu, QVBoxLayout, QWidget
 
 from ui.style import LINK, MUTED, ORANGE, TEXT
+from ui.widgets import QueueList
 
 QUEUE_ROW_HEIGHT = 48
 HEADER_ROW_HEIGHT = 30
@@ -18,7 +19,8 @@ class QueuePanelMixin:
         self.dock = QDockWidget("Cola", self)
         self.dock.setFeatures(QDockWidget.DockWidgetClosable)
 
-        self.queue_list = QListWidget()
+        self.queue_list = QueueList()
+        self.queue_list.moved.connect(self._queue_moved)
         self.queue_list.setObjectName("queue")
         self.queue_list.itemDoubleClicked.connect(self._queue_jump)
         self.queue_list.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -54,12 +56,15 @@ class QueuePanelMixin:
                 self.queue_list.addItem(it)
                 self.queue_list.setItemWidget(it, label)
                 continue
-            it.setToolTip(f"{t['title']} — {t['artist']} ({t['album']})")
+            it.setToolTip(f"{t['title']} — {t['artist']} ({t['album']})"
+                          + ("\nArrastrá para cambiar el orden" if state == "queued" else ""))
             it.setSizeHint(QSize(0, QUEUE_ROW_HEIGHT))
             self.queue_list.addItem(it)
             self.queue_list.setItemWidget(it, self._queue_row_widget(t, state))
             if state == "current":
                 current_row = i
+        queued = [i for i, s in enumerate(self.queue_states) if s == "queued"]
+        self.queue_list.movable_rows = range(queued[0], queued[-1] + 1) if queued else range(0)
         if current_row >= 0:
             self.queue_list.scrollToItem(self.queue_list.item(current_row))
 
@@ -92,6 +97,10 @@ class QueuePanelMixin:
         lay.addWidget(title)
         lay.addWidget(sub)
         return w
+
+    def _queue_moved(self, source_row, target_row):
+        first = self.queue_list.movable_rows.start
+        self.engine.move_queued(source_row - first, target_row - first)
 
     def _queue_link(self, link):
         kind, _, num = link.partition(":")
