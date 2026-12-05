@@ -27,6 +27,7 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 - `tools/`: run with `python -m tools.<name>` (audio_check, check_covers, install_desktop)
 - `assets/`: app icon
 - `tests/`: pytest (`python -m pytest`), uses a temporary database
+- Dependencias: `requirements.txt` usa PySide6-Essentials (no el PySide6 completo, que pesa 3 veces más). Probado con Python 3.11 y 3.14.
 - `main.py`: entry point. `import_library.py [folder]`: syncs the database. `vostighard.db` is ignored by Git.
 
 ## Notas técnicas
@@ -43,4 +44,4 @@ GitHub: repositorio privado `origin` (v0.1 etiquetada). Facundo hace el `git pus
 Diciembre 2026: se ordenó el proyecto (duplicados de la cola, scripts viejos, ventana partida en módulos, importador que sincroniza, pruebas).
 
 ## Pendientes anotados
-- README e instrucciones de instalación (al final del proyecto).
+Ninguno por ahora. README.md (en español, para usuarios) explica instalación y uso: mantenerlo al día cuando cambie algo visible.
