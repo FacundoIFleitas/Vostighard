@@ -103,9 +103,10 @@ def _delete_missing(con, root, seen):
     con.execute("DELETE FROM albums WHERE id NOT IN (SELECT DISTINCT album_id FROM tracks)")
     con.execute("DELETE FROM artists WHERE id NOT IN (SELECT DISTINCT artist_id FROM albums)")
     for kind, table in (("artist", "artists"), ("album", "albums"), ("track", "tracks")):
-        con.execute(
-            f"DELETE FROM collection_items WHERE kind = ? AND item_id NOT IN (SELECT id FROM {table})",
-            (kind,),
-        )
+        for references in ("collection_items", "collection_exclusions"):
+            con.execute(
+                f"DELETE FROM {references} WHERE kind = ? AND item_id NOT IN (SELECT id FROM {table})",
+                (kind,),
+            )
     con.commit()
     return len(missing)

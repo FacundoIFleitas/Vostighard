@@ -40,6 +40,13 @@ CREATE TABLE IF NOT EXISTS collection_items (
     PRIMARY KEY (collection_id, kind, item_id)
 );
 
+CREATE TABLE IF NOT EXISTS collection_exclusions (
+    collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+    kind          TEXT NOT NULL CHECK (kind IN ('album', 'track')),
+    item_id       INTEGER NOT NULL,
+    PRIMARY KEY (collection_id, kind, item_id)
+);
+
 CREATE TABLE IF NOT EXISTS track_weights (
     collection_id INTEGER NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
     track_id      INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,

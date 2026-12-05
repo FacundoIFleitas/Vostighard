@@ -47,15 +47,54 @@ def add(con, collection_id, kind, item_id):
         "INSERT OR IGNORE INTO collection_items (collection_id, kind, item_id) VALUES (?, ?, ?)",
         (collection_id, kind, item_id),
     )
-    con.commit()
+    include(con, collection_id, kind, item_id)
 
 
 def remove(con, collection_id, kind, item_id):
+    """Remove a top-level item, together with the exclusions made inside it."""
     con.execute(
         "DELETE FROM collection_items WHERE collection_id = ? AND kind = ? AND item_id = ?",
         (collection_id, kind, item_id),
     )
+    if kind == "artist":
+        albums = "SELECT id FROM albums WHERE artist_id = :i"
+    elif kind == "album":
+        albums = "SELECT :i"
+    else:
+        albums = None
+    if albums:
+        con.execute(
+            f"DELETE FROM collection_exclusions WHERE collection_id = :c AND ("
+            f"(kind = 'album' AND item_id IN ({albums})) OR "
+            f"(kind = 'track' AND item_id IN (SELECT id FROM tracks WHERE album_id IN ({albums}))))",
+            {"c": collection_id, "i": item_id},
+        )
     con.commit()
+
+
+def exclude(con, collection_id, kind, item_id):
+    """Hide an album or track that is in the collection through its artist or album."""
+    if kind not in ("album", "track"):
+        raise ValueError(f"only albums and tracks can be excluded: {kind}")
+    con.execute(
+        "INSERT OR IGNORE INTO collection_exclusions (collection_id, kind, item_id) VALUES (?, ?, ?)",
+        (collection_id, kind, item_id),
+    )
+    con.commit()
+
+
+def include(con, collection_id, kind, item_id):
+    con.execute(
+        "DELETE FROM collection_exclusions WHERE collection_id = ? AND kind = ? AND item_id = ?",
+        (collection_id, kind, item_id),
+    )
+    con.commit()
+
+
+def exclusions(con, collection_id):
+    """{(kind, item_id)} excluded in the collection."""
+    return {(row["kind"], row["item_id"]) for row in con.execute(
+        "SELECT kind, item_id FROM collection_exclusions WHERE collection_id = ?", (collection_id,))}
 
 
 def items(con, collection_id):
@@ -87,15 +126,20 @@ def items(con, collection_id):
 
 
 def tracks(con, collection_id):
-    """Every track in the collection, expanding artists and albums."""
+    """Every track in the collection: loose tracks, plus the tracks of its albums and
+    artists that were not excluded."""
     return con.execute(
         _TRACK_DETAIL + """
         WHERE t.id IN (SELECT item_id FROM collection_items
                        WHERE collection_id = :c AND kind = 'track')
-           OR t.album_id IN (SELECT item_id FROM collection_items
-                             WHERE collection_id = :c AND kind = 'album')
-           OR al.artist_id IN (SELECT item_id FROM collection_items
-                               WHERE collection_id = :c AND kind = 'artist')
+           OR ((t.album_id IN (SELECT item_id FROM collection_items
+                               WHERE collection_id = :c AND kind = 'album')
+                OR al.artist_id IN (SELECT item_id FROM collection_items
+                                    WHERE collection_id = :c AND kind = 'artist'))
+               AND t.album_id NOT IN (SELECT item_id FROM collection_exclusions
+                                      WHERE collection_id = :c AND kind = 'album')
+               AND t.id NOT IN (SELECT item_id FROM collection_exclusions
+                                WHERE collection_id = :c AND kind = 'track'))
         """ + _TRACK_ORDER,
         {"c": collection_id},
     ).fetchall()

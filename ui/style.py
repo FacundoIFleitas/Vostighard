@@ -5,6 +5,7 @@ TEXT = "#E6E1D8"
 MUTED = "#8F8A80"
 LINK = "#C9A27A"
 PANEL = "#1C1C21"
+EXCLUDED = "#5E5A54"
 
 STYLESHEET = f"""
 QMainWindow, QSplitter, QStackedWidget, QWidget#page {{ background: {BACKGROUND}; }}

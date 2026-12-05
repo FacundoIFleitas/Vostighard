@@ -16,13 +16,14 @@ from core.database import connect
 from ui.cover_loader import CoverLoader, resolve_album, resolve_artist
 from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
-from ui.style import COVER_SIZE, LINK, ORANGE, STYLESHEET, format_duration
+from ui.style import COVER_SIZE, EXCLUDED, LINK, ORANGE, STYLESHEET, format_duration
 from ui.widgets import PanelList
 
 APP_ICON = Path(__file__).resolve().parent.parent / "assets" / "vostighard.svg"
 
 LIBRARY = 0   # panel row id of "Biblioteca"
 PAGE_ARTISTS, PAGE_ALBUMS, PAGE_TRACKS, PAGE_COLLECTION = range(4)
+EXCLUDED_ROLE = Qt.UserRole + 1
 
 
 def album_label(title, year):
@@ -312,8 +313,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             return
         col.add(self.con, cid, kind, item_id)
         self._refresh_panel(self._panel_id())
-        if self.current_collection == cid and self.pages.currentIndex() == PAGE_COLLECTION:
-            self._show_collection(cid)
+        self._collection_changed(cid)
 
     # ----- library views -----
 
@@ -436,12 +436,14 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
 
     # ----- collection view -----
 
-    def _show_collection(self, cid):
+    def _show_collection(self, cid, keep_state=False):
+        state = self._tree_state() if keep_state else None
         self.current_collection = cid
         count = len(col.tracks(self.con, cid))
         self.collection_title.setText(f"{col.name_of(self.con, cid)}  ({count} temas)")
 
         artists, albums, tracks = col.items(self.con, cid)
+        excluded = col.exclusions(self.con, cid)
         self.tree.clear()
         self.tree_track_items = {}
         self.highlighted_items = []
@@ -452,7 +454,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             it.setData(0, Qt.UserRole, ("artist", a["id"], True))
             total = 0
             for al in artist_albums:
-                child, seconds = self._album_tree_item(al["id"], a["id"], a["name"], al["title"], al["year"])
+                child, seconds = self._album_tree_item(
+                    al["id"], a["id"], a["name"], al["title"], al["year"], excluded)
                 it.addChild(child)
                 total += seconds
             it.setText(3, format_duration(total))
@@ -460,35 +463,85 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
 
         for al in albums:
             it, _seconds = self._album_tree_item(
-                al["id"], al["artist_id"], al["artist"], al["title"], al["year"], top=True)
+                al["id"], al["artist_id"], al["artist"], al["title"], al["year"], excluded, top=True)
             self.tree.addTopLevelItem(it)
 
         for t in tracks:
             self.tree.addTopLevelItem(self._track_tree_item(t, top=True))
 
         self._highlight_playing()
+        if state is not None:
+            self._restore_tree_state(state)
         self.pages.setCurrentIndex(PAGE_COLLECTION)
 
-    def _track_tree_item(self, t, top=False):
+    def _track_tree_item(self, t, top=False, excluded=None):
         it = QTreeWidgetItem([t["title"], t["artist"], t["album"], format_duration(t["duration"])])
         it.setData(0, Qt.UserRole, ("track", t["id"], top))
         it.setData(1, Qt.UserRole, t["artist_id"])
         it.setData(2, Qt.UserRole, t["album_id"])
         it.setForeground(1, QColor(LINK))
         it.setForeground(2, QColor(LINK))
+        if excluded:
+            self._mark_excluded(it, excluded)
         self.tree_track_items.setdefault(t["id"], []).append(it)
         return it
 
-    def _album_tree_item(self, album_id, artist_id, artist, title, year, top=False):
+    def _album_tree_item(self, album_id, artist_id, artist, title, year, excluded, top=False):
         tracks = col.tracks_of_album(self.con, album_id)
-        seconds = sum(t["duration"] or 0 for t in tracks)
-        it = QTreeWidgetItem([album_label(title, year), artist, f"{len(tracks)} temas", format_duration(seconds)])
+        album_out = not top and ("album", album_id) in excluded
+        included = [t for t in tracks if not album_out and ("track", t["id"]) not in excluded]
+        seconds = sum(t["duration"] or 0 for t in included)
+        count = f"{len(tracks)} temas" if len(included) in (0, len(tracks)) else f"{len(included)} de {len(tracks)} temas"
+        it = QTreeWidgetItem([album_label(title, year), artist, count, format_duration(seconds)])
         it.setData(0, Qt.UserRole, ("album", album_id, top))
         it.setData(1, Qt.UserRole, artist_id)
         it.setForeground(1, QColor(LINK))
         for t in tracks:
-            it.addChild(self._track_tree_item(t))
+            if album_out:
+                flag = "parent"
+            elif ("track", t["id"]) in excluded:
+                flag = "self"
+            else:
+                flag = None
+            it.addChild(self._track_tree_item(t, excluded=flag))
+        if album_out:
+            self._mark_excluded(it, "self")
         return it, seconds
+
+    def _mark_excluded(self, it, flag):
+        """flag: 'self' (excluded on its own) or 'parent' (its album is excluded)."""
+        it.setData(0, EXCLUDED_ROLE, flag)
+        it.setToolTip(0, "Excluido de esta colección")
+        for column in range(self.tree.columnCount()):
+            it.setForeground(column, QColor(EXCLUDED))
+            font = it.font(column)
+            font.setItalic(True)
+            it.setFont(column, font)
+
+    def _walk_tree(self):
+        stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while stack:
+            it = stack.pop()
+            yield it
+            stack.extend(it.child(i) for i in range(it.childCount()))
+
+    def _tree_key(self, it):
+        key = []
+        while it is not None:
+            key.append(it.data(0, Qt.UserRole)[:2])
+            it = it.parent()
+        return tuple(key)
+
+    def _tree_state(self):
+        expanded = {self._tree_key(it) for it in self._walk_tree() if it.isExpanded()}
+        return expanded, self.tree.verticalScrollBar().value()
+
+    def _restore_tree_state(self, state):
+        expanded, scroll = state
+        for it in self._walk_tree():
+            if self._tree_key(it) in expanded:
+                it.setExpanded(True)
+        QTimer.singleShot(0, lambda: self.tree.verticalScrollBar().setValue(scroll))
 
     def _tree_clicked(self, item, column):
         if column not in (1, 2):
@@ -524,27 +577,48 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             artist_id, album_id = item.data(1, Qt.UserRole), item_id
         else:
             artist_id, album_id = item.data(1, Qt.UserRole), item.data(2, Qt.UserRole)
+        flag = item.data(0, EXCLUDED_ROLE)
 
         menu = QMenu(self)
         a_artist = menu.addAction("Ir al artista")
         a_album = menu.addAction("Ir al álbum") if album_id is not None else None
-        a_remove = None
+        menu.addSeparator()
+        a_remove = a_exclude = a_include = a_include_album = None
         if is_top:
-            menu.addSeparator()
             a_remove = menu.addAction("Quitar de la colección")
+        elif flag == "self":
+            a_include = menu.addAction("Volver a incluir")
+        elif flag == "parent":
+            a_include_album = menu.addAction("Volver a incluir el álbum")
+        else:
+            a_exclude = menu.addAction("Quitar de la colección")
 
         chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
         if chosen is None:
             return
+        cid = self.current_collection
         if chosen is a_artist:
             self._go_to_artist(artist_id)
         elif chosen is a_album:
             self._go_to_album(album_id)
         elif chosen is a_remove:
-            cid = self.current_collection
             col.remove(self.con, cid, kind, item_id)
-            self._refresh_panel(cid)
-            self._show_collection(cid)
+            self._collection_changed(cid)
+        elif chosen is a_exclude:
+            col.exclude(self.con, cid, kind, item_id)
+            self._collection_changed(cid)
+        elif chosen is a_include:
+            col.include(self.con, cid, kind, item_id)
+            self._collection_changed(cid)
+        elif chosen is a_include_album:
+            col.include(self.con, cid, "album", album_id)
+            self._collection_changed(cid)
+
+    def _collection_changed(self, cid):
+        if self.engine.collection_id == cid:
+            self.engine.update_tracks(col.tracks(self.con, cid))
+        if self.current_collection == cid and self.pages.currentIndex() == PAGE_COLLECTION:
+            self._show_collection(cid, keep_state=True)
 
     # ----- now playing highlight -----
 
@@ -583,6 +657,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             it.setFont(column, font)
         if playing:
             it.setForeground(0, QColor(ORANGE))
+        elif it.data(0, EXCLUDED_ROLE):
+            it.setForeground(0, QColor(EXCLUDED))
         else:
             it.setData(0, Qt.ForegroundRole, None)
 

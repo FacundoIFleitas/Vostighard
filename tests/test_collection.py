@@ -30,3 +30,64 @@ def test_create_is_idempotent_and_delete_cleans_items(con, library):
     col.add(con, cid, "artist", 1)
     col.delete(con, cid)
     assert con.execute("SELECT COUNT(*) FROM collection_items").fetchone()[0] == 0
+
+
+def track_titles(con, cid):
+    return sorted(t["title"] for t in col.tracks(con, cid))
+
+
+def test_excluded_album_and_track_leave_the_artist(con, library):
+    import_library(con, library)
+    cid = col.create(con, "Spinetta")
+    col.add(con, cid, "artist", id_of(con, "artists", "name", "Spinetta"))
+    assert track_titles(con, cid) == ["01 - Tema A", "01 - Tema B", "suelto"]
+
+    col.exclude(con, cid, "album", id_of(con, "albums", "title", "(sueltos)"))
+    col.exclude(con, cid, "track", id_of(con, "tracks", "title", "01 - Tema B"))
+    assert track_titles(con, cid) == ["01 - Tema A"]
+
+    col.include(con, cid, "track", id_of(con, "tracks", "title", "01 - Tema B"))
+    assert track_titles(con, cid) == ["01 - Tema A", "01 - Tema B"]
+
+
+def test_exclusions_are_per_collection(con, library):
+    import_library(con, library)
+    pappo = id_of(con, "artists", "name", "Pappo")
+    a, b = col.create(con, "A"), col.create(con, "B")
+    col.add(con, a, "artist", pappo)
+    col.add(con, b, "artist", pappo)
+    col.exclude(con, a, "track", id_of(con, "tracks", "title", "02 - Hansen"))
+    assert len(col.tracks(con, a)) == 1
+    assert len(col.tracks(con, b)) == 2
+
+
+def test_adding_an_excluded_item_includes_it_again(con, library):
+    import_library(con, library)
+    cid = col.create(con, "Pappo")
+    col.add(con, cid, "artist", id_of(con, "artists", "name", "Pappo"))
+    hansen = id_of(con, "tracks", "title", "02 - Hansen")
+    col.exclude(con, cid, "track", hansen)
+    col.add(con, cid, "track", hansen)
+    assert len(col.tracks(con, cid)) == 2
+    assert col.exclusions(con, cid) == set()
+
+
+def test_removing_the_artist_forgets_its_exclusions(con, library):
+    import_library(con, library)
+    cid = col.create(con, "Pappo")
+    pappo = id_of(con, "artists", "name", "Pappo")
+    col.add(con, cid, "artist", pappo)
+    col.exclude(con, cid, "track", id_of(con, "tracks", "title", "02 - Hansen"))
+    col.remove(con, cid, "artist", pappo)
+    assert col.exclusions(con, cid) == set()
+    col.add(con, cid, "artist", pappo)
+    assert len(col.tracks(con, cid)) == 2
+
+
+def test_explicit_track_survives_album_exclusion(con, library):
+    import_library(con, library)
+    cid = col.create(con, "Mezcla")
+    col.add(con, cid, "artist", id_of(con, "artists", "name", "Pappo"))
+    col.add(con, cid, "track", id_of(con, "tracks", "title", "02 - Hansen"))
+    col.exclude(con, cid, "album", id_of(con, "albums", "title", "Pappo's Blues Vol 1"))
+    assert track_titles(con, cid) == ["02 - Hansen"]

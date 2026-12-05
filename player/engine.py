@@ -174,6 +174,19 @@ class Engine(QObject):
             self._create_mode()
         self._ensure_upcoming()
 
+    def update_tracks(self, tracks):
+        """The playing collection changed: keep the current track, refresh the pool."""
+        self.tracks = list(tracks)
+        ids = {t["id"] for t in self.tracks}
+        if self.upcoming is not None and self.upcoming["id"] not in ids:
+            self.upcoming = None
+        if self.tracks:
+            self._create_mode()
+        else:
+            self.mode = None
+        self._ensure_upcoming()
+        self.queue_changed.emit()
+
     def close(self):
         self._close_track(False)
         self.player.terminate()
