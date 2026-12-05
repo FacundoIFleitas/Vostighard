@@ -169,6 +169,7 @@ class PlayerBarMixin:
         self.btn_bit_perfect.toggled.connect(self._set_bit_perfect)
         self.btn_bit_perfect.setChecked(settings.value("bit_perfect", "false") == "true")
         self._apply_equalizer()
+        self._apply_normalization()
         for w in (self.btn_prev, self.btn_play, self.btn_next, self.mode_combo):
             w.setFocusPolicy(Qt.NoFocus)
         return bar
@@ -204,6 +205,9 @@ class PlayerBarMixin:
         if t is None or t["id"] != track_id:
             return
         text, warning = describe(*file_format(t["path"]), device_formats())
+        gain = self.engine.current_gain()
+        if gain:
+            text += f" · {gain:+.1f} dB".replace(".", ",")
         if self._equalizer_active():
             text += " · EQ"
         if warning:
@@ -221,8 +225,20 @@ class PlayerBarMixin:
         self.volume_text.setText(str(value))
         self.engine.set_volume(value)
         self._apply_equalizer()
+        self._apply_normalization()
         if self.eq_dialog is not None:
             self.eq_dialog.set_bit_perfect(on)
+
+    def _normalization_mode(self):
+        """Saved mode, or 'off' while bit-perfect is on."""
+        if self.btn_bit_perfect.isChecked():
+            return "off"
+        return QSettings("Vostighard", "Vostighard").value("normalization", "off")
+
+    def _apply_normalization(self):
+        self.engine.set_normalization(self._normalization_mode())
+        if self.engine.current is not None:
+            self._show_format(self.engine.current["id"])
 
     def _equalizer_active(self):
         return self.eq_enabled and not self.btn_bit_perfect.isChecked() and any(self.eq_gains)

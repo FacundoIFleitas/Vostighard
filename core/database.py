@@ -60,6 +60,13 @@ CREATE TABLE IF NOT EXISTS play_stats (
     last_played REAL
 );
 
+CREATE TABLE IF NOT EXISTS loudness (
+    track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    lufs     REAL,
+    peak     REAL,
+    mtime    REAL
+);
+
 CREATE INDEX IF NOT EXISTS idx_albums_artist ON albums(artist_id);
 CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id);
 """

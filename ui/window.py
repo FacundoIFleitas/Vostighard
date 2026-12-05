@@ -20,6 +20,7 @@ from core.importer import guess_root
 from core.search import search
 from ui.cover_loader import COVER_CACHE, CoverLoader, resolve_album, resolve_artist
 from ui.icons import icon
+from player.analyzer import LoudnessAnalyzer
 from ui.library_sync import LibrarySync
 from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
@@ -78,6 +79,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         super().__init__()
         self.db_path, self.backup_dir = db_path, backup_dir
         self.sync = None
+        self.analyzer = None
         backup_file(db_path, backup_dir)   # before connect() migrates anything
         self.con = connect(db_path)
         self.music_root = (music_root or QSettings("Vostighard", "Vostighard").value("music_root")
@@ -1011,10 +1013,13 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         if dialog.exec() != SettingsDialog.Accepted:
             return
         dialog.save()
+        self._apply_normalization()
         folder = dialog.folder.text()
         if folder and folder != str(self.music_root):
             self.music_root = folder
             self._sync_library()
+        else:
+            self._measure_loudness()
 
     def _clear_covers(self):
         self.covers.clear()
@@ -1029,12 +1034,43 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             self._open_settings()
         elif QSettings("Vostighard", "Vostighard").value("sync_on_start", "false") == "true":
             self._sync_library()
+        else:
+            self._measure_loudness()
+
+    # ----- loudness -----
+
+    def _measure_loudness(self):
+        """Measure what is missing, if normalization is on and nothing else is reading the disk."""
+        settings = QSettings("Vostighard", "Vostighard")
+        if self.analyzer is not None or self.sync is not None or settings.value("normalization", "off") == "off":
+            return
+        self.analyzer = LoudnessAnalyzer(self.db_path)
+        self.analyzer.progress.connect(self._loudness_progress)
+        self.analyzer.measured.connect(self._loudness_measured)
+        self.analyzer.finished.connect(self._analyzer_finished)
+        self.analyzer.start()
+
+    def _loudness_progress(self, done, total):
+        self.sync_status.setText(f"Midiendo volumen: {done} de {total}")
+        self.sync_status.show()
+
+    def _loudness_measured(self, count):
+        if count:
+            self.sync_status.setText(f"Volumen medido en {plural(count, 'tema', 'temas')}")
+            self._apply_normalization()
+
+    def _analyzer_finished(self):
+        self.analyzer.deleteLater()
+        self.analyzer = None
 
     # ----- library sync -----
 
     def _sync_library(self):
         if self.sync is not None:
             return
+        if self.analyzer is not None:   # one disk reader at a time; it resumes after the sync
+            self.analyzer.requestInterruption()
+            self.analyzer.wait()
         backup_file(self.db_path, self.backup_dir)   # the sync may delete tracks and their collection items
         self.btn_sync.setEnabled(False)
         self.btn_sync.setText("Actualizando...")
@@ -1045,6 +1081,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.sync.synced.connect(self._library_synced)
         self.sync.failed.connect(lambda message: self.sync_status.setText(message))
         self.sync.finished.connect(self._sync_finished)
+        self.sync.finished.connect(self._measure_loudness)
         self.sync.start()
 
     def _sync_finished(self):
@@ -1111,9 +1148,10 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self._show_paused(True)
 
     def closeEvent(self, event):
-        if self.sync is not None:
-            self.sync.requestInterruption()
-            self.sync.wait()
+        for worker in (self.sync, self.analyzer):
+            if worker is not None:
+                worker.requestInterruption()
+                worker.wait()
         self._save_session()
         self.covers.shutdown()
         self.engine.close()

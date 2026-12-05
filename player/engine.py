@@ -3,7 +3,7 @@ import locale
 import mpv
 from PySide6.QtCore import QObject, Signal
 
-from core import stats, weights
+from core import loudness, stats, weights
 from core.modes import DecayShuffle
 from player.equalizer import filter_graph
 from player.play_order import PlayOrder
@@ -44,6 +44,7 @@ class Engine(QObject):
         self._offset = 0.0          # where the current track started (resumed sessions)
         self._started = False
         self._failures = 0
+        self.normalization = "off"
 
         # Qt switches LC_NUMERIC to the system locale; libmpv crashes unless it is "C".
         locale.setlocale(locale.LC_NUMERIC, "C")
@@ -192,6 +193,23 @@ class Engine(QObject):
     def set_volume(self, volume):
         self.player.volume = volume
 
+    def set_normalization(self, mode):
+        """'off', 'track' or 'album'. Applies to the current track now and to the next one."""
+        self.normalization = mode
+        if self.current is None:
+            return
+        self.player.volume_gain = self._gain(self.current) or 0.0
+        if self._preloaded_id is not None:
+            self._remove_entry(self._preloaded_id)
+            self._preloaded_id = None
+        self._sync_preload()
+
+    def current_gain(self):
+        return self._gain(self.current) if self.current is not None else None
+
+    def _gain(self, track):
+        return loudness.gain_for(self.con, track, self.normalization)
+
     def set_equalizer(self, gains):
         """gains: dB per band (player.equalizer.BANDS), or None to turn it off."""
         self.player.af = filter_graph(gains) if gains is not None else ""
@@ -203,8 +221,12 @@ class Engine(QObject):
     # ----- mpv playlist -----
 
     def _append(self, track, mode, start=0.0):
-        options = {"options": f"start={start:.3f}"} if start else {}
-        result = self.player.command("loadfile", url=track["path"], flags=mode, **options)
+        options = [f"start={start:.3f}"] if start else []
+        gain = self._gain(track)
+        if gain:
+            options.append(f"volume-gain={gain:.2f}")
+        extra = {"options": ",".join(options)} if options else {}
+        result = self.player.command("loadfile", url=track["path"], flags=mode, **extra)
         entry_id = result["playlist_entry_id"]
         self._entries[entry_id] = track
         return entry_id

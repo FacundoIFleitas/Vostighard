@@ -375,3 +375,25 @@ def test_queue_rows_can_be_reordered_by_dropping(window):
     q.dropEvent(QDropEvent(QPointF(pos), Qt.MoveAction, q.model().mimeData([q.currentIndex()]),
                            Qt.LeftButton, Qt.NoModifier))
     assert window.engine.order.queue[0]["id"] == tracks[3]["id"]
+
+
+def test_volume_normalization_measures_in_background_and_applies(window):
+    tracks = col.tracks(window.con, window.cid)
+    window.btn_bit_perfect.setChecked(False)
+    window.engine.play(tracks[0], tracks, window.cid)
+    QSettings("Vostighard", "Vostighard").setValue("normalization", "track")
+    window._apply_normalization()
+    window._measure_loudness()
+    assert wait_for(lambda: window.analyzer is None, timeout=30)
+    assert window.sync_status.text().startswith("Volumen medido en")
+
+    expected = window.engine.current_gain()
+    assert expected is not None and -8 < expected < 0       # generated tones are louder than -18 LUFS
+    assert wait_for(lambda: abs(window.engine.player.volume_gain - expected) < 0.01)
+
+    window.btn_bit_perfect.setChecked(True)
+    assert window.engine.player.volume_gain == 0 and window.engine.current_gain() is None
+    window.btn_bit_perfect.setChecked(False)
+    QSettings("Vostighard", "Vostighard").setValue("normalization", "off")
+    window._apply_normalization()
+    assert window.engine.player.volume_gain == 0
