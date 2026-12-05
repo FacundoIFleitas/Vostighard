@@ -22,7 +22,7 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 
 ## Estructura
 - `core/`: scanner.py, importer.py (sync: adds, re-reads by mtime, deletes missing), database.py (SQLite, automatic migration), collection.py, modes.py, weights.py, covers.py
-- `player/`: play_order.py (PlayOrder: history, queue, mode; no audio, fully tested), engine.py (mpv + gapless preload + weights), mpris.py (media keys)
+- `player/`: audio_output.py (real device rate from /proc/asound, file format), play_order.py (PlayOrder: history, queue, mode; no audio, fully tested), engine.py (mpv + gapless preload + weights), mpris.py (media keys)
 - `ui/`: window.py (main window: panel, grids, table, tree), player_bar.py (PlayerBarMixin), queue_panel.py (QueuePanelMixin), cover_loader.py, widgets.py, style.py
 - `tools/`: run with `python -m tools.<name>` (audio_check, check_covers, install_desktop)
 - `assets/`: app icon
@@ -33,6 +33,7 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 - mpv necesita `LC_NUMERIC=C`; Qt lo cambia al crear la QApplication, por eso el Engine lo fija antes de crear mpv (si no, segfault con locale es_ES).
 - Las portadas pueden ser una ruta o bytes (imagen incrustada); el cargador acepta las dos.
 - Gapless: el Engine mantiene en mpv [tema actual, siguiente precargado] y reconoce las transiciones por `playlist_entry_id` (evento start-file). `PlayOrder.peek()` siempre coincide con `advance()` (hay una prueba al azar que lo verifica). `gapless-audio=weak` a propósito: `yes` remuestrearía todo a la frecuencia del primer tema.
+- Equipo de Facundo: placa USB HyperX (solo 16 bits; 32/44,1/48 kHz). PipeWire venía con `allowed-rates = [ 48000 ]` (remuestrea el 90 % de la biblioteca, que es 44,1 kHz). Volumen del sistema por hardware. Botón "Bit-perfect" = volumen de mpv fijo en 100.
 - `loadfile` de python-mpv hay que llamarlo con argumentos por nombre (`url=`, `flags=`) para obtener el `playlist_entry_id`.
 
 ## Estado actual
@@ -42,4 +43,3 @@ Diciembre 2026: se ordenó el proyecto (duplicados de la cola, scripts viejos, v
 ## Pendientes anotados
 - Pulido visual y animaciones.
 - README e instrucciones de instalación (al final del proyecto).
-- Posible control de volumen fijo a 100 para calidad bit-perfect.

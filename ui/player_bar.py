@@ -1,10 +1,11 @@
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QColor, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from core.covers import album_cover
+from player.audio_output import describe, device_formats, file_format
 from player.engine import Engine
-from ui.style import format_duration
+from ui.style import LINK, format_duration
 from ui.widgets import SeekSlider
 
 try:
@@ -13,6 +14,9 @@ except ImportError:
     Mpris = None
 
 NOW_PLAYING_COVER = 60
+DEVICE_SETTLE_MS = 1200   # time for the audio server to (re)open the device at the new rate
+BIT_PERFECT_TIP = ("Volumen de la app fijo en 100: la señal llega sin modificar.\n"
+                   "Usá el volumen del sistema o el de los auriculares.")
 
 
 class PlayerBarMixin:
@@ -41,10 +45,15 @@ class PlayerBarMixin:
         self.np_sub = QLabel("")
         self.np_sub.setObjectName("np_sub")
         self.np_sub.setMinimumWidth(1)
+        self.np_format = QLabel("")
+        self.np_format.setObjectName("np_format")
+        self.np_format.setMinimumWidth(1)
         texts = QVBoxLayout()
+        texts.setSpacing(1)
         texts.addStretch()
         texts.addWidget(self.np_title)
         texts.addWidget(self.np_sub)
+        texts.addWidget(self.np_format)
         texts.addStretch()
         left = QWidget()
         left.setFixedWidth(330)
@@ -93,6 +102,12 @@ class PlayerBarMixin:
         volume_row.addWidget(QLabel("Vol"))
         volume_row.addWidget(self.volume)
         volume_row.addWidget(self.volume_text)
+        self.btn_bit_perfect = QPushButton("Bit-perfect")
+        self.btn_bit_perfect.setObjectName("toggle")
+        self.btn_bit_perfect.setCheckable(True)
+        self.btn_bit_perfect.setFocusPolicy(Qt.NoFocus)
+        self.btn_bit_perfect.setToolTip(BIT_PERFECT_TIP)
+        volume_row.addWidget(self.btn_bit_perfect)
         self.btn_queue = QPushButton("☰ Cola")
         self.btn_queue.setObjectName("ctl")
         self.btn_queue.setCheckable(True)
@@ -123,6 +138,8 @@ class PlayerBarMixin:
         self.volume_text.setText(str(start_volume))
         e.set_volume(start_volume)
         self.volume.valueChanged.connect(self._on_volume)
+        self.btn_bit_perfect.toggled.connect(self._set_bit_perfect)
+        self.btn_bit_perfect.setChecked(settings.value("bit_perfect", "false") == "true")
         for w in (self.btn_prev, self.btn_play, self.btn_next, self.mode_combo):
             w.setFocusPolicy(Qt.NoFocus)
         return bar
@@ -137,6 +154,8 @@ class PlayerBarMixin:
         if not self.progress.dragging:
             self.progress.setRange(0, int(t["duration"] or 0))
             self.progress.setValue(0)
+        self.np_format.setText("")
+        QTimer.singleShot(DEVICE_SETTLE_MS, lambda tid=t["id"]: self._show_format(tid))
         album_id = t["album_id"]
         self.np_cover_album = album_id
         self.np_cover.setPixmap(self.np_empty)
@@ -145,6 +164,26 @@ class PlayerBarMixin:
             lambda: album_cover(t["album_path"]),
             lambda pm, album_id=album_id: self._set_np_cover(album_id, pm),
         )
+
+    def _show_format(self, track_id):
+        t = self.engine.current
+        if t is None or t["id"] != track_id:
+            return
+        text, warning = describe(*file_format(t["path"]), device_formats())
+        if warning:
+            text += f'  <span style="color:{LINK}">→ {warning}</span>'
+        self.np_format.setText(text)
+
+    def _set_bit_perfect(self, on):
+        settings = QSettings("Vostighard", "Vostighard")
+        settings.setValue("bit_perfect", "true" if on else "false")
+        value = 100 if on else int(settings.value("volume", 100))
+        self.volume.blockSignals(True)   # the user's volume stays saved for later
+        self.volume.setValue(value)
+        self.volume.blockSignals(False)
+        self.volume.setEnabled(not on)
+        self.volume_text.setText(str(value))
+        self.engine.set_volume(value)
 
     def _set_np_cover(self, album_id, pm):
         if album_id != self.np_cover_album:
@@ -158,6 +197,7 @@ class PlayerBarMixin:
     def _on_stopped(self):
         self.np_title.setText("Nada sonando")
         self.np_sub.setText("")
+        self.np_format.setText("")
         self.np_cover.setPixmap(self.np_empty)
         self.btn_play.setText("▶")
         self.progress.setRange(0, 0)

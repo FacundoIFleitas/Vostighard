@@ -30,6 +30,12 @@ QTreeWidget::item:selected {{ background: #3A2A1A; color: {ORANGE}; }}
 QWidget#player_bar {{ background: #1C1C21; border-top: 1px solid #2A2A30; }}
 QLabel#np_title {{ font-size: 14px; font-weight: bold; }}
 QLabel#np_sub, QLabel#time {{ color: #8F8A80; }}
+QLabel#np_format {{ color: #6E6A62; font-size: 11px; }}
+QPushButton#toggle {{ background: transparent; color: #6E6A62; font-size: 11px; padding: 4px 8px;
+                      border: 1px solid #2A2A30; border-radius: 4px; }}
+QPushButton#toggle:checked {{ color: {ORANGE}; border-color: {ORANGE}; }}
+QSlider::sub-page:horizontal:disabled {{ background: #4A4038; }}
+QSlider::handle:horizontal:disabled {{ background: #6E6A62; }}
 QPushButton#ctl {{ background: transparent; font-size: 15px; padding: 6px 10px; }}
 QPushButton#play {{ background: {ORANGE}; color: #16161A; font-size: 15px; border-radius: 18px;
                    min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px; padding: 0; }}
