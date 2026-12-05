@@ -79,6 +79,8 @@ QDialog, QMessageBox, QInputDialog {{ background: {PANEL}; }}
 QLineEdit {{ background: #26262D; color: {TEXT}; border: 1px solid #3A3A42; border-radius: 4px;
              padding: 6px; selection-background-color: #3A2A1A; selection-color: {ORANGE}; }}
 QLineEdit:focus {{ border-color: {ORANGE}; }}
+QLineEdit#search {{ background: #16161A; border-color: #2A2A30; border-radius: 15px; padding: 5px 8px; }}
+QLineEdit#search:focus {{ border-color: {ORANGE}; }}
 QSplitter::handle {{ background: #222228; width: 1px; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 0; }}

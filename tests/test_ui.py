@@ -236,3 +236,27 @@ def test_session_is_restored_paused_where_it_was(window):
     assert abs(window.engine.position_now() - position) < 0.3
     assert window.engine.player.pause
     assert QSettings("Vostighard", "Vostighard").value("mode") == "sequential"
+
+
+def test_search_box_shows_grouped_results_and_plays(window):
+    from ui.window import PAGE_SEARCH
+    window.search_box.setText("almendra ii")
+    window._run_search()
+    assert window.pages.currentIndex() == PAGE_SEARCH
+    groups = [window.results.topLevelItem(i).text(0) for i in range(window.results.topLevelItemCount())]
+    assert groups == ["ÁLBUMES  (1)", "TEMAS  (4)"]
+    tracks = window.results.topLevelItem(1)
+    window._result_activated(tracks.child(2), 0)
+    assert window.engine.current["title"] == window.result_tracks[2]["title"]
+    assert len(window.engine.tracks) == 4
+
+    window._result_activated(window.results.topLevelItem(0).child(0), 0)
+    assert window.album_header.title.text() == "Almendra II"
+
+    window.search_box.setText("")
+    window._run_search()      # nothing happens off the search page
+    assert window.album_header.title.text() == "Almendra II"
+    window.search_box.setText("zzz")
+    window._run_search()
+    assert window.results.topLevelItemCount() == 0
+    assert window.search_header.subtitle.text() == "Sin resultados"

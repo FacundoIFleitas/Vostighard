@@ -3,9 +3,9 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRect, QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QPainter, QPixmap, QPolygon
+from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QPolygon, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication,
-                               QHeaderView, QInputDialog,
+                               QHeaderView, QInputDialog, QLineEdit,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                QPushButton, QSplitter, QStackedWidget,
                                QTableWidgetItem, QTreeWidgetItem,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication,
 from core import collection as col
 from core.backup import BACKUP_DIR, backup_file, write_export
 from core.database import DB_PATH, connect
+from core.search import search
 from ui.cover_loader import CoverLoader, resolve_album, resolve_artist
 from ui.icons import icon
 from ui.player_bar import PlayerBarMixin
@@ -24,7 +25,8 @@ from ui.widgets import DragGrid, DragTable, DragTree, PageHeader, PanelList, fad
 APP_ICON = Path(__file__).resolve().parent.parent / "assets" / "vostighard.svg"
 
 LIBRARY = 0   # panel row id of "Biblioteca"
-PAGE_ARTISTS, PAGE_ALBUMS, PAGE_TRACKS, PAGE_COLLECTION = range(4)
+PAGE_ARTISTS, PAGE_ALBUMS, PAGE_TRACKS, PAGE_COLLECTION, PAGE_SEARCH = range(5)
+SEARCH_DELAY_MS = 250
 EXCLUDED_ROLE = Qt.UserRole + 1
 
 
@@ -96,12 +98,32 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         btn_new.setIcon(icon("plus", MUTED, 14))
         btn_new.setFocusPolicy(Qt.NoFocus)
         btn_new.clicked.connect(self._new_collection)
+        self.search_box = QLineEdit()
+        self.search_box.setObjectName("search")
+        self.search_box.setPlaceholderText("Buscar  (Ctrl+F)")
+        self.search_box.setClearButtonEnabled(True)
+        self.search_box.addAction(icon("search", MUTED, 16), QLineEdit.LeadingPosition)
+        self.search_timer = QTimer(self)
+        self.search_timer.setSingleShot(True)
+        self.search_timer.setInterval(SEARCH_DELAY_MS)
+        self.search_timer.timeout.connect(self._run_search)
+        self.search_box.textChanged.connect(lambda _t: self.search_timer.start())
+        self.search_box.returnPressed.connect(self._run_search)
+        QShortcut(QKeySequence.Find, self, activated=self._focus_search)
+        QShortcut(QKeySequence(Qt.Key_Escape), self.search_box, activated=self._clear_search)
+        search_row = QWidget()
+        search_row.setObjectName("panel_footer")
+        search_lay = QVBoxLayout(search_row)
+        search_lay.setContentsMargins(10, 10, 10, 6)
+        search_lay.addWidget(self.search_box)
+
         left = QWidget()
         left.setMinimumWidth(190)
         left.setMaximumWidth(280)
         lay = QVBoxLayout(left)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
+        lay.addWidget(search_row)
         lay.addWidget(self.panel)
         new_row = QWidget()
         new_row.setObjectName("panel_footer")
@@ -183,8 +205,28 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         tree_header.resizeSection(2, 240)
         page_collection = self._page(self.collection_header, self.tree)
 
+        self.search_header = PageHeader()
+        self.results = DragTree()
+        self.results.setHeaderLabels(["Título", "Artista", "Álbum", "Duración"])
+        self.results.setUniformRowHeights(True)
+        self.results.setRootIsDecorated(False)
+        self.results.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.results.customContextMenuRequested.connect(self._results_menu)
+        self.results.itemClicked.connect(lambda it, c: QTimer.singleShot(0, lambda: self._tree_clicked(it, c)))
+        self.results.itemDoubleClicked.connect(self._result_activated)
+        results_header = self.results.header()
+        results_header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        results_header.setStretchLastSection(False)
+        for column, mode in enumerate((QHeaderView.Stretch, QHeaderView.Interactive,
+                                       QHeaderView.Interactive, QHeaderView.ResizeToContents)):
+            results_header.setSectionResizeMode(column, mode)
+        results_header.resizeSection(1, 200)
+        results_header.resizeSection(2, 240)
+        self.result_tracks = []
+        page_search = self._page(self.search_header, self.results)
+
         self.pages = QStackedWidget()
-        for page in (page_artists, page_albums, page_tracks, page_collection):
+        for page in (page_artists, page_albums, page_tracks, page_collection, page_search):
             self.pages.addWidget(page)
 
         split = QSplitter()
@@ -397,6 +439,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
 
     def _show_library(self):
         self.current_collection = None
+        self.tree_track_items = {}
         artists = col.artists(self.con)
         albums, tracks, seconds = self.con.execute(
             "SELECT (SELECT COUNT(*) FROM albums), COUNT(*), SUM(duration) FROM tracks").fetchone()
@@ -509,9 +552,10 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
 
     def _grid_menu(self, grid, pos, kind):
         item = grid.itemAt(pos)
-        if item is None:
-            return
-        item_id = item.data(Qt.UserRole)
+        if item is not None:
+            self._item_menu(grid.viewport().mapToGlobal(pos), kind, item.data(Qt.UserRole))
+
+    def _item_menu(self, global_pos, kind, item_id):
         menu = QMenu(self)
         a_play = menu.addAction("▶ Reproducir ahora")
         a_next = menu.addAction("⏭ Reproducir a continuación")
@@ -519,7 +563,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         menu.addSeparator()
         add_menu = self._add_to_collection_menu(menu)
         remove_menu = self._remove_from_collection_menu(menu, kind, item_id)
-        chosen = menu.exec(grid.viewport().mapToGlobal(pos))
+        chosen = menu.exec(global_pos)
         if chosen is None:
             return
         if chosen is a_play:
@@ -530,6 +574,85 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             self._add_to_collection(kind, item_id, chosen.data())
         elif chosen in remove_menu.actions():
             self._take_out_of_collection(kind, item_id, chosen.data())
+
+    # ----- search -----
+
+    def _focus_search(self):
+        self.search_box.setFocus()
+        self.search_box.selectAll()
+
+    def _clear_search(self):
+        self.search_box.clear()
+        self.pages.setFocus()
+
+    def _run_search(self):
+        self.search_timer.stop()
+        query = self.search_box.text().strip()
+        if not query:
+            if self.pages.currentIndex() == PAGE_SEARCH:
+                self._select_library_row()
+                self._show_library()
+            return
+        artists, albums, tracks = search(self.con, query)
+        self.result_tracks = list(tracks)
+        self.current_collection = None
+        self._select_library_row()
+        found = len(artists) + len(albums) + len(tracks)
+        self.search_header.set_text(f"«{query}»", summary(
+            plural(len(artists), "artista", "artistas"), plural(len(albums), "álbum", "álbumes"),
+            plural(len(tracks), "tema", "temas")) if found else "Sin resultados")
+        self.results.clear()
+        self.tree_track_items = {}
+        self.highlighted_items = []
+        for title, rows, make in (("Artistas", artists, self._artist_result),
+                                  ("Álbumes", albums, self._album_result),
+                                  ("Temas", tracks, self._track_result)):
+            if not rows:
+                continue
+            group = QTreeWidgetItem([f"{title.upper()}  ({len(rows)})"])
+            group.setFlags(Qt.ItemIsEnabled)
+            group.setForeground(0, QColor(MUTED))
+            font = group.font(0)
+            font.setBold(True)
+            group.setFont(0, font)
+            group.addChildren([make(row) for row in rows])
+            self.results.addTopLevelItem(group)
+            group.setExpanded(True)
+        self._set_page(PAGE_SEARCH)
+
+    def _artist_result(self, a):
+        it = QTreeWidgetItem([a["name"]])
+        it.setData(0, Qt.UserRole, ("artist", a["id"], True))
+        return it
+
+    def _album_result(self, al):
+        it = QTreeWidgetItem([album_label(al["title"], al["year"]), al["artist"]])
+        it.setData(0, Qt.UserRole, ("album", al["id"], True))
+        it.setData(1, Qt.UserRole, al["artist_id"])
+        it.setForeground(1, QColor(LINK))
+        return it
+
+    def _track_result(self, t):
+        return self._track_tree_item(t, top=True)
+
+    def _result_activated(self, item, _column):
+        ref = item.data(0, Qt.UserRole)
+        if ref is None:
+            return
+        kind, item_id, _top = ref
+        if kind == "artist":
+            self._go_to_artist(item_id)
+        elif kind == "album":
+            self._go_to_album(item_id)
+        else:
+            track = next(t for t in self.result_tracks if t["id"] == item_id)
+            self.engine.play(track, self.result_tracks)
+
+    def _results_menu(self, pos):
+        item = self.results.itemAt(pos)
+        ref = item.data(0, Qt.UserRole) if item is not None else None
+        if ref is not None:
+            self._item_menu(self.results.viewport().mapToGlobal(pos), ref[0], ref[1])
 
     # ----- collection view -----
 
