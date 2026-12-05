@@ -19,14 +19,13 @@ TIMEOUT = 300   # seconds for one file (decoding runs hundreds of times faster t
 def measure(player, path, state):
     """(integrated LUFS, sample peak) of one file, or None if it could not be read.
     The player stays open at the end of the file, where the filter holds the final values."""
-    state["error"] = False
     # keep-open leaves the previous file paused at its end; the new one must start unpaused.
     entry = player.command("loadfile", url=path, flags="replace", options="pause=no")["playlist_entry_id"]
     deadline = time.monotonic() + TIMEOUT
     # Polled: eof-reached may go true -> true between files, which an observer never reports.
     while not (player._get_property("playlist-current-pos") == 0
                and player.playlist[0].get("id") == entry and player.eof_reached):
-        if state["error"] or time.monotonic() > deadline:
+        if entry in state["failed"] or time.monotonic() > deadline:
             return None
         time.sleep(POLL)
     meta = player._get_property("af-metadata/m") or {}   # a property, not an option
@@ -45,14 +44,15 @@ def _new_player(state):
 
     @player.event_callback("end-file")
     def _ended(event):
+        # Keyed by entry: a broken file can report its error after the next one started.
         if event.data.reason == mpv.MpvEventEndFile.ERROR:
-            state["error"] = True
+            state["failed"].add(event.data.playlist_entry_id)
 
     return player
 
 
 def _work(jobs, results, stop):
-    state = {"error": False}
+    state = {"failed": set()}
     player = _new_player(state)
     try:
         while not stop.is_set():

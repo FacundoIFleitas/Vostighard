@@ -23,12 +23,12 @@ def save(con, track_id, lufs, peak, mtime):
 
 
 def gain(lufs, peak):
-    """dB to reach REFERENCE, never boosting past the peak (no clipping). None if unknown."""
+    """dB to reach REFERENCE; a boost never goes past the peak (no clipping). None if unknown."""
     if lufs is None or not math.isfinite(lufs):
         return None
     g = max(-MAX_CUT, min(MAX_BOOST, REFERENCE - lufs))
-    if peak:
-        g = min(g, -20 * math.log10(peak))
+    if g > 0 and peak:
+        g = min(g, max(0.0, -20 * math.log10(peak)))
     return round(g, 2)
 
 

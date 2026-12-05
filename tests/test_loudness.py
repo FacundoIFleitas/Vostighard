@@ -23,6 +23,8 @@ def test_gain_reaches_reference_without_clipping():
     assert loudness.gain(-30.0, 0.5) == round(-20 * math.log10(0.5), 2)   # boost limited by the peak
     assert loudness.gain(-60.0, 0.001) == loudness.MAX_BOOST
     assert loudness.gain(None, 1.0) is None and loudness.gain(float("-inf"), 1.0) is None
+    assert loudness.gain(-11.5, 27.5) == -6.5        # a broken peak never forces a bigger cut
+    assert loudness.gain(-20.0, 1.04) == 0.0         # already clipping: no boost
 
 
 def test_measures_in_background_and_album_gain_averages_energy(con, tmp_path):
@@ -52,3 +54,18 @@ def test_measures_in_background_and_album_gain_averages_energy(con, tmp_path):
 
     con.execute("UPDATE tracks SET mtime = mtime + 1 WHERE id = ?", (track,))
     assert [row["id"] for row in loudness.pending(con)] == [track]
+
+
+def test_a_broken_file_does_not_spoil_the_next_measurement(tmp_path):
+    from player.analyzer import _new_player, measure
+    good, broken = tmp_path / "bueno.wav", tmp_path / "roto.mp3"
+    write_tone(good, 0.5)
+    broken.write_bytes(b"ID3" + bytes(5000))
+    state = {"failed": set()}
+    player = _new_player(state)
+    try:
+        results = [measure(player, str(path), state) for path in (good, broken, good, broken, broken, good)]
+    finally:
+        player.terminate()
+    assert results[1] is None and results[3] is None and results[4] is None
+    assert all(r is not None and abs(r[0] + 9.03) < 0.1 for r in (results[0], results[2], results[5]))
