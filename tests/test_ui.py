@@ -54,6 +54,7 @@ def qapp(tmp_path_factory):
 @pytest.fixture
 def window(qapp, tmp_path, audio_root):
     from ui.window import Window
+    QSettings("Vostighard", "Vostighard").clear()
     db = tmp_path / "v.db"
     con = connect(db)
     import_library(con, audio_root)
@@ -214,3 +215,24 @@ def test_long_durations_show_hours():
     from ui.style import format_duration
     assert format_duration(59) == "0:59"
     assert format_duration(24471) == "6:47:51"
+
+
+def test_session_is_restored_paused_where_it_was(window):
+    tracks = col.tracks(window.con, window.cid)
+    window.engine.play(tracks[5], tracks, window.cid)
+    assert wait_for(lambda: window.engine.position_now() > 1)
+    window._show_collection(window.cid)
+    window.mode_combo.setCurrentIndex(window.mode_combo.findData("sequential"))
+    window._save_session()
+    position = float(QSettings("Vostighard", "Vostighard").value("resume/position"))
+
+    window.engine.player.stop()
+    window._show_library()
+    window._restore_session()
+    assert window.current_collection == window.cid
+    assert window.engine.current["id"] == tracks[5]["id"]
+    assert window.engine.collection_id == window.cid
+    assert wait_for(lambda: window.engine.player.time_pos is not None)
+    assert abs(window.engine.position_now() - position) < 0.3
+    assert window.engine.player.pause
+    assert QSettings("Vostighard", "Vostighard").value("mode") == "sequential"

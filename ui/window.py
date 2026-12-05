@@ -2,7 +2,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
+from PySide6.QtCore import QPoint, QRect, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QPainter, QPixmap, QPolygon
 from PySide6.QtWidgets import (QAbstractItemView, QApplication,
                                QHeaderView, QInputDialog,
@@ -209,6 +209,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
 
         self._refresh_panel(LIBRARY)
         self._show_library()
+        self._restore_session()
 
     def _grid(self, kind):
         return DragGrid(kind, QSize(COVER_SIZE, COVER_SIZE), QSize(COVER_SIZE + 28, COVER_SIZE + 52))
@@ -806,7 +807,40 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             return
         self.engine.play(None, pool, cid)
 
+    # ----- session -----
+
+    def _save_session(self):
+        settings = QSettings("Vostighard", "Vostighard")
+        settings.setValue("last_view", self.current_collection or LIBRARY)
+        t = self.engine.current
+        if t is None:
+            settings.remove("resume")
+            return
+        settings.setValue("resume/track_id", t["id"])
+        settings.setValue("resume/position", float(self.engine.position_now()))
+        settings.setValue("resume/collection_id", self.engine.collection_id or LIBRARY)
+
+    def _restore_session(self):
+        settings = QSettings("Vostighard", "Vostighard")
+        existing = {c["id"] for c in col.list_all(self.con)}
+        view = int(settings.value("last_view", LIBRARY))
+        if view in existing:
+            self._refresh_panel(view)
+            self._show_collection(view)
+
+        track = col.track(self.con, int(settings.value("resume/track_id", 0)))
+        if track is None:
+            return
+        cid = int(settings.value("resume/collection_id", LIBRARY))
+        pool = col.tracks(self.con, cid) if cid in existing else []
+        if all(t["id"] != track["id"] for t in pool):
+            cid, pool = None, col.tracks_of_album(self.con, track["album_id"])
+        track = next(t for t in pool if t["id"] == track["id"])
+        self.engine.restore(track, pool, cid, float(settings.value("resume/position", 0.0)))
+        self._show_paused(True)
+
     def closeEvent(self, event):
+        self._save_session()
         self.covers.shutdown()
         self.engine.close()
         backup_file(self.db_path, self.backup_dir)

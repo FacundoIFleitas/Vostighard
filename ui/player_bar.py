@@ -102,6 +102,10 @@ class PlayerBarMixin:
         self.mode_combo = QComboBox()
         for text, key in (("Decaimiento", "decay"), ("Aleatorio", "shuffle"), ("Secuencial", "sequential")):
             self.mode_combo.addItem(text, key)
+        saved_mode = self.mode_combo.findData(settings.value("mode", "decay"))
+        if saved_mode >= 0:
+            self.mode_combo.setCurrentIndex(saved_mode)
+            self.engine.order.mode_name = self.mode_combo.currentData()
         self.volume = SeekSlider(Qt.Horizontal)
         self.volume.setRange(0, 100)
         self.volume.setFixedWidth(110)
@@ -137,7 +141,7 @@ class PlayerBarMixin:
         self.btn_prev.clicked.connect(lambda: e.previous())
         self.btn_play.clicked.connect(lambda: e.toggle_pause())
         self.btn_next.clicked.connect(lambda: e.next())
-        self.mode_combo.currentIndexChanged.connect(lambda _i: e.set_mode(self.mode_combo.currentData()))
+        self.mode_combo.currentIndexChanged.connect(lambda _i: self._on_mode(self.mode_combo.currentData()))
         self.progress.released_at.connect(e.seek)
         self.progress.valueChanged.connect(self._on_progress_dragged)
         e.track_changed.connect(self._on_track_changed)
@@ -230,6 +234,10 @@ class PlayerBarMixin:
     def _on_progress_dragged(self, value):
         if self.progress.dragging:
             self.time_now.setText(format_duration(value) or "0:00")
+
+    def _on_mode(self, key):
+        self.engine.set_mode(key)
+        QSettings("Vostighard", "Vostighard").setValue("mode", key)
 
     def _on_volume(self, value):
         self.volume_text.setText(str(value))

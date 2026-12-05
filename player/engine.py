@@ -39,6 +39,7 @@ class Engine(QObject):
         self._preloaded_id = None
         self._failed_id = None
         self._max_pos = 0.0
+        self._offset = 0.0          # where the current track started (resumed sessions)
         self._started = False
         self._failures = 0
 
@@ -94,6 +95,16 @@ class Engine(QObject):
         self._failures = 0
         first = self.order.start(tracks, track, self._saved_weights())
         self._load(first)
+
+    def restore(self, track, tracks, collection_id, position):
+        """Load a previous session's track paused at 'position'; nothing sounds until play."""
+        self.collection_id = collection_id
+        self._failures = 0
+        self.order.start(tracks, track, self._saved_weights())
+        self._load(track, start=position, paused=True)
+
+    def position_now(self):
+        return self.player.time_pos or 0.0
 
     def next(self):
         if self.order.mode is None and not self.order.queue:
@@ -181,23 +192,24 @@ class Engine(QObject):
 
     # ----- mpv playlist -----
 
-    def _append(self, track, mode):
-        result = self.player.command("loadfile", url=track["path"], flags=mode)
+    def _append(self, track, mode, start=0.0):
+        options = {"options": f"start={start:.3f}"} if start else {}
+        result = self.player.command("loadfile", url=track["path"], flags=mode, **options)
         entry_id = result["playlist_entry_id"]
         self._entries[entry_id] = track
         return entry_id
 
-    def _load(self, track):
+    def _load(self, track, start=0.0, paused=False):
         """Play 'track' right now, replacing whatever mpv had."""
         self._entries.clear()
         self._preloaded_id = None
-        self._playing_id = self._append(track, "replace")
-        self._begin(track)
-        self.player.pause = False
+        self.player.pause = paused
+        self._playing_id = self._append(track, "replace", start)
+        self._begin(track, start)
         self._sync_preload()
 
-    def _begin(self, track):
-        self._max_pos = 0.0
+    def _begin(self, track, start=0.0):
+        self._max_pos = self._offset = start
         self._started = False
         self.track_changed.emit(track)
 
@@ -294,7 +306,7 @@ class Engine(QObject):
         else:
             duration = t["duration"] or 0
             needed = min(MIN_LISTEN_SECONDS, duration * 0.5) if duration else MIN_LISTEN_SECONDS
-            listened = self._max_pos >= needed
+            listened = self._max_pos - self._offset >= needed
         if listened:
             mode.register(t)
             if self.collection_id is not None and isinstance(mode, DecayShuffle):
@@ -304,7 +316,7 @@ class Engine(QObject):
         if self.current is None:
             return
         if not self._started:
-            if seconds > 2:   # late event from the previous track
+            if abs(seconds - self._offset) > 2:   # late event from the previous track
                 return
             self._started = True
             self._failures = 0
