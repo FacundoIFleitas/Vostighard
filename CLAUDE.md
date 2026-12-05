@@ -20,14 +20,20 @@ Todo el código, los comentarios y los textos de la interfaz van en español.
 - Estilo visual: oscuro con naranja apagado (`#D9822B` sobre `#16161A`), nada fluorescente.
 
 ## Estructura
-- `core/`: scanner.py, importer.py, database.py (SQLite), colecciones.py, modos.py, pesos.py, portadas.py
+- `core/`: scanner.py, importer.py (sincroniza: agrega, relee si cambió el mtime, borra lo que falta), database.py (SQLite, migración automática), colecciones.py, modos.py, pesos.py, portadas.py
 - `player/`: motor.py (mpv, historial, cola, pesos), mpris.py (teclas de medios)
-- `ui/ventana.py`: ventana principal (panel de colecciones, grilla de artistas y álbumes, tabla de temas, árbol de colección, barra de reproducción, panel de cola)
-- `main.py`: arranque. La base `vostighard.db` se ignora en Git (se regenera con `importar_biblioteca.py`).
+- `ui/`: ventana.py (clase principal: panel, grillas, tabla, árbol), barra.py (BarraMixin: barra de reproducción y atajos), cola.py (ColaMixin: panel de cola), cargador.py (portadas en segundo plano), widgets.py, estilo.py
+- `herramientas/`: diagnósticos, se corren con `python -m herramientas.<nombre>`
+- `tests/`: pruebas con pytest (`python -m pytest`), usan una base temporal
+- `main.py`: arranque. `importar_biblioteca.py [carpeta]`: sincroniza la base. `vostighard.db` se ignora en Git.
+
+## Notas técnicas
+- mpv necesita `LC_NUMERIC=C`; Qt lo cambia al crear la QApplication, por eso el Motor lo fija antes de crear mpv (si no, segfault con locale es_ES).
+- Las portadas pueden ser una ruta o bytes (imagen incrustada); el cargador acepta las dos.
 
 ## Estado actual
-Funciona: escáner, colecciones, árbol, reproducción, modos, pesos, volumen, MPRIS, cola con historial y "A continuación", clic derecho en todos lados.
-Última tarea: la cola no mostraba los próximos temas porque `_refrescar_cola` en `ui/ventana.py` era la versión vieja (no manejaba los encabezados de texto). Comprobar que quedó resuelto.
+Funciona: escáner, colecciones, árbol, reproducción, modos, pesos, volumen, MPRIS, cola con historial y "A continuación", clic derecho en todos lados, portadas incrustadas.
+Diciembre 2026: se ordenó el proyecto (duplicados de la cola, scripts viejos, ventana partida en módulos, importador que sincroniza, pruebas).
 
 ## Pendientes anotados
 - Reproducción gapless (precargar el siguiente tema).
@@ -36,4 +42,5 @@ Funciona: escáner, colecciones, árbol, reproducción, modos, pesos, volumen, M
 - Arrastrar y soltar a colecciones.
 - Archivo `.desktop` para que el control de medios aparezca en el escritorio.
 - Pulido visual y animaciones.
+- README e instrucciones de instalación (al final del proyecto).
 - Posible control de volumen fijo a 100 para calidad bit-perfect.
