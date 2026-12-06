@@ -719,7 +719,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         scroll = self.artist_grid.verticalScrollBar().value()
         entries = ([("folder", f) for f in fo.list_all(self.con)]
                    + [("artist", a) for a in fo.loose_artists(self.con)])
-        entries.sort(key=lambda entry: entry[1]["name"].casefold())
+        entries.sort(key=lambda entry: (entry[0] != "folder", entry[1]["name"].casefold()))   # folders first
         self.artist_grid.clear()
         for kind, row in entries:
             if kind == "folder":

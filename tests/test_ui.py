@@ -714,7 +714,7 @@ def test_folder_menu_actions(window, monkeypatch):
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("Setentas", True)))
     window._show_library()
     window._move_to_folder([artist_id(window, "Almendra")], None)
-    assert grid_names(window.artist_grid) == [("Pescado Rabioso", False), ("Setentas", True)]
+    assert grid_names(window.artist_grid) == [("Setentas", True), ("Pescado Rabioso", False)]
     folder_id = fo.list_all(window.con)[0]["id"]
     window._move_to_folder([artist_id(window, "Pescado Rabioso")], folder_id)
     assert grid_names(window.artist_grid) == [("Setentas", True)]
