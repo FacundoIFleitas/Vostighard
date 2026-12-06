@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from core import collection as col
+from core import folders as fo
 
 BACKUP_DIR = Path.home() / ".local" / "share" / "vostighard" / "backups"
 KEEP = 10
@@ -69,7 +70,9 @@ def export_collections(con):
                 "WHERE w.collection_id = ?", (cid,))
         }
         data.append({"name": c["name"], "items": items, "exclusions": exclusions, "weights": weights})
-    return {"version": 1, "collections": data}
+    folders = [{"name": f["name"], "artists": [a["path"] for a in fo.members(con, f["id"])]}
+               for f in fo.list_all(con)]
+    return {"version": 1, "collections": data, "folders": folders}
 
 
 def import_collections(con, data):
@@ -95,6 +98,16 @@ def import_collections(con, data):
                     "INSERT INTO track_weights (collection_id, track_id, weight) VALUES (?, ?, ?) "
                     "ON CONFLICT(collection_id, track_id) DO UPDATE SET weight = excluded.weight",
                     (cid, track_id, weight))
+    existing = {f["name"]: f["id"] for f in fo.list_all(con)}
+    for f in data.get("folders", []):
+        artist_ids = [i for path in f["artists"] if (i := _id_of(con, "artist", path)) is not None]
+        missing += [path for path in f["artists"] if _id_of(con, "artist", path) is None]
+        if not artist_ids:
+            continue
+        if f["name"] in existing:
+            fo.add(con, existing[f["name"]], artist_ids)
+        else:
+            existing[f["name"]] = fo.create(con, f["name"], artist_ids)
     con.commit()
     return missing
 

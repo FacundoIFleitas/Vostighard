@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication,
                                QVBoxLayout, QWidget)
 
 from core import collection as col
+from core import folders as fo
 from core import stats
 from core.backup import BACKUP_DIR, backup_file, write_export
 from core.database import connect, database_path
@@ -29,7 +30,8 @@ from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
 from ui.settings_dialog import SettingsDialog
 from ui.style import BACKGROUND, COVER_SIZE, EXCLUDED, HEADER_COVER, LINK, MUTED, ORANGE, STYLESHEET, TEXT, format_duration
-from ui.widgets import DragGhost, DragGrid, DragTable, DragTree, PageHeader, PanelList, Toast, fade_in, link
+from ui.widgets import (FOLDER_ROLE, DragGhost, DragGrid, DragTable, DragTree, PageHeader, PanelList, Toast,
+                        fade_in, fit_cover, link)
 
 ASK_DELAY_MS = 350
 TREE_FADE_MS = 600
@@ -40,7 +42,8 @@ LIBRARY = 0   # panel row id of "Biblioteca"
 MOST_PLAYED = -1
 MOST_PLAYED_LIMIT = 100
 PLAYS_COLUMN = 5
-PAGE_ARTISTS, PAGE_ALBUMS, PAGE_TRACKS, PAGE_COLLECTION, PAGE_SEARCH = range(5)
+PAGE_ARTISTS, PAGE_ALBUMS, PAGE_TRACKS, PAGE_COLLECTION, PAGE_SEARCH, PAGE_FOLDER = range(6)
+NEW_FOLDER_NAME = "Nueva carpeta"
 SEARCH_DELAY_MS = 250
 EXCLUDED_ROLE = Qt.UserRole + 1
 GHOST_ROLE = Qt.UserRole + 2   # (kind, id) of the removed top-level item a ghost row belongs to
@@ -178,14 +181,33 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         lay.addWidget(new_row)
 
         self.artist_grid = self._grid("artist")
-        self.artist_grid.itemDoubleClicked.connect(lambda it: self._go_to_artist(it.data(Qt.UserRole)))
+        self.artist_grid.itemDoubleClicked.connect(self._artist_grid_activated)
         self.artist_grid.customContextMenuRequested.connect(
             lambda pos: self._grid_menu(self.artist_grid, pos, "artist"))
+        self.artist_grid.expand = lambda it: (
+            [("artist", a["id"]) for a in fo.members(self.con, it.data(Qt.UserRole))]
+            if it.data(FOLDER_ROLE) else None)
+        self.artist_grid.accept_drops_on_items(
+            lambda target, sources: any(not s.data(FOLDER_ROLE) for s in sources))
+        self.artist_grid.dropped_on.connect(self._dropped_on_artist)
         self.library_header = PageHeader()
         page_artists = self._page(self.library_header, self.artist_grid)
 
+        self.header_folder_id = None
+        self.folder_header = PageHeader(0, "← Biblioteca")
+        self.folder_header.back.clicked.connect(self._show_library)
+        self.folder_header.add_action("Reproducir", "play", primary=True).clicked.connect(
+            lambda: self._play_item("folder", self.header_folder_id))
+        self.folder_header.add_action("Cola", "queue").clicked.connect(
+            lambda: self._enqueue("folder", self.header_folder_id, False))
+        self.folder_grid = self._grid("artist")
+        self.folder_grid.itemDoubleClicked.connect(lambda it: self._go_to_artist(it.data(Qt.UserRole)))
+        self.folder_grid.customContextMenuRequested.connect(
+            lambda pos: self._grid_menu(self.folder_grid, pos, "artist"))
+        page_folder = self._page(self.folder_header, self.folder_grid)
+
         self.artist_header = PageHeader(HEADER_COVER, "← Biblioteca")
-        self.artist_header.back.clicked.connect(self._show_library)
+        self.artist_header.back.clicked.connect(self._artist_back)
         self.artist_header.add_action("Reproducir", "play", primary=True).clicked.connect(
             lambda: self._play_item("artist", self.header_artist_id))
         self.artist_header.add_action("Cola", "queue").clicked.connect(
@@ -279,7 +301,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         page_search = self._page(self.search_header, self.results)
 
         self.pages = QStackedWidget()
-        for page in (page_artists, page_albums, page_tracks, page_collection, page_search):
+        for page in (page_artists, page_albums, page_tracks, page_collection, page_search, page_folder):
             self.pages.addWidget(page)
 
         split = QSplitter()
@@ -344,18 +366,19 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
     def _fill_grid(self, grid, rows, kind, text, resolve):
         grid.clear()
         for row in rows:
-            label = text(row)
-            it = QListWidgetItem(self.empty_icon, label)
-            it.setData(Qt.UserRole, row["id"])
-            it.setToolTip(label)
-            grid.addItem(it)
-            self.covers.request(
-                f"{kind}:{row['id']}",
-                lambda row=row: resolve(row),
-                lambda pm, it=it, label=label: it.setIcon(
-                    QIcon(pm) if pm is not None else self._placeholder(label)),
-                row["path"],
-            )
+            self._add_grid_item(grid, row, kind, text(row), resolve)
+
+    def _add_grid_item(self, grid, row, kind, label, resolve):
+        it = QListWidgetItem(self.empty_icon, label)
+        it.setData(Qt.UserRole, row["id"])
+        it.setToolTip(label)
+        grid.addItem(it)
+        self.covers.request(
+            f"{kind}:{row['id']}",
+            lambda: resolve(row),
+            lambda pm: it.setIcon(QIcon(pm) if pm is not None else self._placeholder(label)),
+            row["path"],
+        )
 
     def _placeholder(self, text):
         """Square with the name, for items without an image."""
@@ -629,7 +652,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         kind, *args = location
         self.navigating = True
         try:
-            if kind in ("library", "artist", "album") and self.search_box.text():
+            if kind in ("library", "folder", "artist", "album") and self.search_box.text():
                 self.search_box.blockSignals(True)
                 self.search_box.clear()
                 self.search_box.blockSignals(False)
@@ -644,6 +667,11 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
                 if col.album(self.con, args[0]) is None:
                     return False
                 self._go_to_album(args[0])
+            elif kind == "folder":
+                if fo.folder(self.con, args[0]) is None:
+                    return False
+                self._select_panel(LIBRARY)
+                self._show_folder(args[0])
             elif kind == "most_played":
                 self._select_panel(MOST_PLAYED)
                 self._show_most_played()
@@ -688,9 +716,195 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.library_header.set_text("Artistas", summary(
             plural(len(artists), "artista", "artistas"), plural(albums, "álbum", "álbumes"),
             plural(tracks, "tema", "temas"), format_duration(seconds)))
-        self._fill_grid(self.artist_grid, artists, "artist", lambda row: row["name"], resolve_artist)
+        scroll = self.artist_grid.verticalScrollBar().value()
+        entries = ([("folder", f) for f in fo.list_all(self.con)]
+                   + [("artist", a) for a in fo.loose_artists(self.con)])
+        entries.sort(key=lambda entry: entry[1]["name"].casefold())
+        self.artist_grid.clear()
+        for kind, row in entries:
+            if kind == "folder":
+                self._add_folder_item(row)
+            else:
+                self._add_grid_item(self.artist_grid, row, "artist", row["name"], resolve_artist)
+        if self.pages.currentIndex() == PAGE_ARTISTS:
+            QTimer.singleShot(0, lambda: self.artist_grid.verticalScrollBar().setValue(scroll))
         self._set_page(PAGE_ARTISTS)
         self._visit("library")
+
+    def _add_folder_item(self, folder):
+        members = fo.members(self.con, folder["id"])
+        it = QListWidgetItem(self.empty_icon, folder["name"])
+        it.setData(Qt.UserRole, folder["id"])
+        it.setData(FOLDER_ROLE, True)
+        it.setToolTip(f"{folder['name']}\n{plural(len(members), 'artista', 'artistas')}")
+        self.artist_grid.addItem(it)
+        covers = {}
+
+        def draw():
+            try:
+                it.setIcon(QIcon(self._folder_mosaic([covers.get(a["id"]) for a in members[:4]])))
+            except RuntimeError:   # the grid was rebuilt meanwhile
+                pass
+
+        draw()
+        for a in members[:4]:
+            def arrived(pm, a=a):
+                covers[a["id"]] = pm if pm is not None else self._placeholder(a["name"]).pixmap(COVER_SIZE)
+                draw()
+            self.covers.request(f"artist:{a['id']}", lambda a=a: resolve_artist(a), arrived, a["path"])
+
+    def _folder_mosaic(self, pixmaps):
+        """Folder icon: the first four artists' images in a 2x2 grid on a rounded tile."""
+        pm = QPixmap(COVER_SIZE, COVER_SIZE)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QColor("#3A3A42"))
+        p.setBrush(QColor("#26262D"))
+        p.drawRoundedRect(QRect(0, 0, COVER_SIZE - 1, COVER_SIZE - 1), 14, 14)
+        pad, gap = 10, 6
+        tile = (COVER_SIZE - 2 * pad - gap) // 2
+        for i in range(4):
+            x, y = pad + (i % 2) * (tile + gap), pad + (i // 2) * (tile + gap)
+            if i < len(pixmaps) and pixmaps[i] is not None:
+                p.drawPixmap(x, y, fit_cover(pixmaps[i], tile))
+            else:
+                p.fillRect(x, y, tile, tile, QColor("#1D1D22"))
+        p.end()
+        return pm
+
+    def _artist_grid_activated(self, it):
+        if it.data(FOLDER_ROLE):
+            self._show_folder(it.data(Qt.UserRole))
+        else:
+            self._go_to_artist(it.data(Qt.UserRole))
+
+    def _show_folder(self, folder_id):
+        folder = fo.folder(self.con, folder_id)
+        members = fo.members(self.con, folder_id)
+        self._select_library_row()
+        self.current_collection = None
+        self.header_folder_id = folder_id
+        self.folder_header.set_text(folder["name"], summary(
+            plural(len(members), "artista", "artistas"), tracks_summary(fo.tracks(self.con, folder_id))))
+        self._fill_grid(self.folder_grid, members, "artist", lambda row: row["name"], resolve_artist)
+        self._set_page(PAGE_FOLDER)
+        self._visit("folder", folder_id)
+
+    def _artist_back(self):
+        folder = fo.folder_of(self.con, self.header_artist_id)
+        if folder is not None:
+            self._show_folder(folder["id"])
+        else:
+            self._show_library()
+
+    def _dropped_on_artist(self, target, sources):
+        """Artists dropped on another artist make a folder; on a folder, they join it."""
+        target_id, target_is_folder = target
+        artist_ids = [i for i, is_folder in sources if not is_folder and not (i == target_id and not target_is_folder)]
+        if not artist_ids:
+            return
+        self._pause(ASK_DELAY_MS)
+        if target_is_folder:
+            folder_id = target_id
+            fo.add(self.con, folder_id, artist_ids)
+            name = fo.folder(self.con, folder_id)["name"]
+            self.toast.show_text(f"{plural(len(artist_ids), 'artista movido', 'artistas movidos')} a «{name}»")
+        else:
+            name = self._ask_folder_name(NEW_FOLDER_NAME)
+            if name is None:
+                return
+            folder_id = fo.create(self.con, name, [target_id] + artist_ids)
+            self.toast.show_text(f"Carpeta «{name}» creada con {plural(len(artist_ids) + 1, 'artista', 'artistas')}")
+        self._show_library()
+        self._flash_folder(folder_id)
+
+    def _flash_folder(self, folder_id):
+        for i in range(self.artist_grid.count()):
+            it = self.artist_grid.item(i)
+            if it.data(FOLDER_ROLE) and it.data(Qt.UserRole) == folder_id:
+                self.artist_grid.scrollToItem(it)
+                self.artist_grid.flash(it)
+
+    def _ask_folder_name(self, text):
+        name, ok = QInputDialog.getText(self, "Carpeta", "Nombre de la carpeta:", text=text)
+        name = name.strip()
+        return name if ok and name else None
+
+    def _move_to_folder(self, artist_ids, folder_id):
+        """folder_id None = a new folder."""
+        if folder_id is None:
+            name = self._ask_folder_name(NEW_FOLDER_NAME)
+            if name is None:
+                return
+            folder_id = fo.create(self.con, name, artist_ids)
+        else:
+            fo.add(self.con, folder_id, artist_ids)
+        name = fo.folder(self.con, folder_id)["name"]
+        self.toast.show_text(f"{plural(len(artist_ids), 'artista movido', 'artistas movidos')} a «{name}»")
+        self._refresh_folders_view()
+        if self.pages.currentIndex() == PAGE_ARTISTS:
+            self._flash_folder(folder_id)
+
+    def _take_out_of_folder(self, artist_ids):
+        folder = fo.folder_of(self.con, artist_ids[0])
+        fo.take_out(self.con, artist_ids)
+        self.toast.show_text(f"{plural(len(artist_ids), 'artista sacado', 'artistas sacados')} de «{folder['name']}»")
+        self._refresh_folders_view()
+
+    def _refresh_folders_view(self):
+        if self.pages.currentIndex() == PAGE_FOLDER:
+            if fo.folder(self.con, self.header_folder_id) is not None:
+                self.navigating = True   # same page: no new history entry
+                try:
+                    self._show_folder(self.header_folder_id)
+                finally:
+                    self.navigating = False
+                return
+            self._show_library()
+        elif self.pages.currentIndex() == PAGE_ARTISTS:
+            self.navigating = True
+            try:
+                self._show_library()
+            finally:
+                self.navigating = False
+
+    def _folder_menu(self, global_pos, folder_id):
+        folder = fo.folder(self.con, folder_id)
+        menu = QMenu(self)
+        a_open = menu.addAction("Abrir")
+        a_play = menu.addAction("▶ Reproducir ahora")
+        a_next = menu.addAction("⏭ Reproducir a continuación")
+        a_queue = menu.addAction("＋ Agregar a la cola")
+        menu.addSeparator()
+        add_menu = self._add_to_collection_menu(menu)
+        menu.addSeparator()
+        a_rename = menu.addAction("Renombrar carpeta...")
+        a_dissolve = menu.addAction("Deshacer carpeta")
+        chosen = menu.exec(global_pos)
+        if chosen is None:
+            return
+        if chosen is a_open:
+            self._show_folder(folder_id)
+        elif chosen is a_play:
+            self._play_item("folder", folder_id)
+        elif chosen in (a_next, a_queue):
+            self._enqueue("folder", folder_id, chosen is a_next)
+        elif chosen in add_menu.actions():
+            cid = chosen.data()
+            self._add_refs(None if cid == "new" else cid,
+                           [("artist", a["id"]) for a in fo.members(self.con, folder_id)])
+        elif chosen is a_rename:
+            name = self._ask_folder_name(folder["name"])
+            if name is not None:
+                fo.rename(self.con, folder_id, name)
+                self._refresh_folders_view()
+        elif chosen is a_dissolve:
+            count = len(fo.members(self.con, folder_id))
+            fo.dissolve(self.con, folder_id)
+            self.toast.show_text(f"Carpeta «{folder['name']}» deshecha: "
+                                 f"{plural(count, 'artista volvió', 'artistas volvieron')} a la biblioteca")
+            self._refresh_folders_view()
 
     def _go_to_artist(self, artist_id):
         artist = col.artist(self.con, artist_id)
@@ -698,6 +912,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self._select_library_row()
         self.current_collection = None
         self.header_artist_id = artist_id
+        folder = fo.folder_of(self.con, artist_id)
+        self.artist_header.back.setText(f"← {folder['name']}" if folder else "← Biblioteca")
         self.artist_header.set_text(artist["name"], summary(
             plural(len(albums), "álbum", "álbumes"), tracks_summary(col.tracks_of_artist(self.con, artist_id))))
         self._header_cover(self.artist_header, f"artist:{artist_id}", lambda: resolve_artist(artist),
@@ -829,10 +1045,38 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
 
     def _grid_menu(self, grid, pos, kind):
         item = grid.itemAt(pos)
-        if item is not None:
-            self._item_menu(grid.viewport().mapToGlobal(pos), kind, item.data(Qt.UserRole))
+        if item is None:
+            return
+        global_pos = grid.viewport().mapToGlobal(pos)
+        if item.data(FOLDER_ROLE):
+            self._folder_menu(global_pos, item.data(Qt.UserRole))
+            return
+        artists = None
+        if kind == "artist":   # folder actions work on every selected artist
+            selected = [it for it in grid.selectedItems() if not it.data(FOLDER_ROLE)]
+            artists = [it.data(Qt.UserRole) for it in selected] if item in selected else [item.data(Qt.UserRole)]
+        self._item_menu(global_pos, kind, item.data(Qt.UserRole), artists)
 
-    def _item_menu(self, global_pos, kind, item_id):
+    def _folder_actions(self, menu, artist_ids):
+        """'Mover a carpeta' and 'Sacar de la carpeta' for artists; {action: callback}."""
+        actions = {}
+        count = f" ({len(artist_ids)})" if len(artist_ids) > 1 else ""
+        current = {f["id"] if (f := fo.folder_of(self.con, a)) else None for a in artist_ids}
+        sub = menu.addMenu("Mover a carpeta" + count)
+        for f in fo.list_all(self.con):
+            if current != {f["id"]}:
+                actions[sub.addAction(f["name"])] = lambda f=f: self._move_to_folder(artist_ids, f["id"])
+        sub.addSeparator()
+        actions[sub.addAction("Nueva carpeta...")] = lambda: self._move_to_folder(artist_ids, None)
+        if current - {None}:
+            names = ", ".join(sorted(fo.folder(self.con, f)["name"] for f in current - {None}))
+            inside = [a for a in artist_ids if fo.folder_of(self.con, a)]
+            count = f" ({len(inside)})" if len(inside) > 1 else ""
+            actions[menu.addAction(f"Sacar de «{names}»{count}")] = lambda: self._take_out_of_folder(
+                [a for a in artist_ids if fo.folder_of(self.con, a)])
+        return actions
+
+    def _item_menu(self, global_pos, kind, item_id, artists=None):
         menu = QMenu(self)
         a_play = menu.addAction("▶ Reproducir ahora")
         a_next = menu.addAction("⏭ Reproducir a continuación")
@@ -840,8 +1084,15 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         menu.addSeparator()
         add_menu = self._add_to_collection_menu(menu)
         remove_menu = self._remove_from_collection_menu(menu, kind, item_id)
+        folder_actions = {}
+        if artists:
+            menu.addSeparator()
+            folder_actions = self._folder_actions(menu, artists)
         chosen = menu.exec(global_pos)
         if chosen is None:
+            return
+        if chosen in folder_actions:
+            folder_actions[chosen]()
             return
         if chosen is a_play:
             self._play_item(kind, item_id)
@@ -1331,6 +1582,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             return [t] if t else []
         if kind == "collection":
             return col.tracks(self.con, item_id)
+        if kind == "folder":
+            return fo.tracks(self.con, item_id)
         return []
 
     def _play_item(self, kind, item_id):
@@ -1456,6 +1709,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             self._show_collection(self.current_collection, keep_state=True)
         elif page == PAGE_SEARCH:
             self._run_search()
+        elif page == PAGE_FOLDER and fo.folder(self.con, self.header_folder_id) is not None:
+            self._show_folder(self.header_folder_id)
         elif page == PAGE_ALBUMS and col.artist(self.con, self.header_artist_id) is not None:
             self._go_to_artist(self.header_artist_id)
         elif page == PAGE_TRACKS and col.album(self.con, self.header_album_id) is not None:

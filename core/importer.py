@@ -143,6 +143,7 @@ def _delete_missing(con, root, seen, prune_outside, old_ids):
                 f"DELETE FROM {references} WHERE kind = ? AND item_id NOT IN (SELECT id FROM {table})",
                 (kind,),
             )
+    con.execute("DELETE FROM artist_folders WHERE id NOT IN (SELECT folder_id FROM artist_folder_members)")
     con.commit()
     return len(missing) - moved, moved
 
@@ -168,6 +169,8 @@ def _carry_over(con, table, gone, old_ids):
         for references in ("collection_items", "collection_exclusions"):
             con.execute(f"UPDATE OR IGNORE {references} SET item_id = ? WHERE kind = ? AND item_id = ?",
                         (new, kind, old))
+        if kind == "artist":
+            con.execute("UPDATE OR IGNORE artist_folder_members SET artist_id = ? WHERE artist_id = ?", (new, old))
         if kind == "track":
             con.execute("UPDATE OR IGNORE track_weights SET track_id = ? WHERE track_id = ?", (new, old))
             stats.carry_over(con, old, new)

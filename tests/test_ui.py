@@ -644,3 +644,95 @@ def test_bring_back_a_removed_row(window, monkeypatch):
     window._change_with_fade(window.cid, lambda: window._take_out_rows(window.cid, [("remove", "album", artaud)]))
     window._change_with_fade(window.cid, lambda: window._bring_back_rows(window.cid, [("add", "album", artaud)]))
     assert col.is_direct(window.con, window.cid, "album", artaud) and not window.leaving
+
+
+def grid_names(grid):
+    return [(grid.item(i).text(), bool(grid.item(i).data(ui.window.FOLDER_ROLE))) for i in range(grid.count())]
+
+
+def drop_on_grid_item(grid, sources, target):
+    """Drop the grid items named in sources on the item named target (same grid)."""
+    grid.clearSelection()
+    items = {grid.item(i).text(): grid.item(i) for i in range(grid.count())}
+    for name in sources:
+        items[name].setSelected(True)
+    mime = grid.mimeData(grid.selectedItems())
+    pos = QPointF(grid.visualItemRect(items[target]).center())
+
+    class Drop(QDropEvent):
+        def source(self):
+            return grid
+
+    class Move(QDragMoveEvent):
+        def source(self):
+            return grid
+
+    grid.dragMoveEvent(Move(pos.toPoint(), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier))
+    lit = grid.glow_item is items[target]
+    event = Drop(pos, Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+    grid.dropEvent(event)
+    QCoreApplication.processEvents()
+    return lit
+
+
+def test_drop_artist_on_artist_makes_a_folder(window, monkeypatch):
+    monkeypatch.setattr(ui.window, "ASK_DELAY_MS", 1)
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("Rock nacional", True)))
+    window._show_library()
+    assert drop_on_grid_item(window.artist_grid, ["Pescado Rabioso"], "Almendra")
+    assert grid_names(window.artist_grid) == [("Rock nacional", True)]
+    assert col.artists(window.con).__len__() == 2   # nothing merged
+
+    folder = window.artist_grid.item(0)
+    refs = decode_items(window.artist_grid.mimeData([folder]))
+    assert refs == [("artist", artist_id(window, "Almendra")), ("artist", artist_id(window, "Pescado Rabioso"))]
+
+    window._artist_grid_activated(folder)
+    assert window.pages.currentIndex() == ui.window.PAGE_FOLDER
+    assert grid_names(window.folder_grid) == [("Almendra", False), ("Pescado Rabioso", False)]
+    window._go_to_artist(artist_id(window, "Almendra"))
+    assert window.artist_header.back.text() == "← Rock nacional"
+    window._artist_back()
+    assert window.pages.currentIndex() == ui.window.PAGE_FOLDER
+    window.go_back()
+    assert window.pages.currentIndex() == ui.window.PAGE_ALBUMS
+
+    assert len(window._tracks_of("folder", folder.data(Qt.UserRole))) == 12
+
+
+def test_dropping_on_itself_or_cancelling_does_nothing(window, monkeypatch):
+    monkeypatch.setattr(ui.window, "ASK_DELAY_MS", 1)
+    window._show_library()
+    assert not drop_on_grid_item(window.artist_grid, ["Almendra"], "Almendra")
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("", False)))
+    drop_on_grid_item(window.artist_grid, ["Pescado Rabioso"], "Almendra")
+    assert grid_names(window.artist_grid) == [("Almendra", False), ("Pescado Rabioso", False)]
+
+
+def test_folder_menu_actions(window, monkeypatch):
+    from core import folders as fo
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("Setentas", True)))
+    window._show_library()
+    window._move_to_folder([artist_id(window, "Almendra")], None)
+    assert grid_names(window.artist_grid) == [("Pescado Rabioso", False), ("Setentas", True)]
+    folder_id = fo.list_all(window.con)[0]["id"]
+    window._move_to_folder([artist_id(window, "Pescado Rabioso")], folder_id)
+    assert grid_names(window.artist_grid) == [("Setentas", True)]
+
+    window._show_folder(folder_id)
+    window._take_out_of_folder([artist_id(window, "Pescado Rabioso")])
+    assert grid_names(window.folder_grid) == [("Almendra", False)]
+    window._take_out_of_folder([artist_id(window, "Almendra")])   # empty: back to the library
+    assert window.pages.currentIndex() == ui.window.PAGE_ARTISTS
+    assert grid_names(window.artist_grid) == [("Almendra", False), ("Pescado Rabioso", False)]
+
+
+def test_artist_menu_offers_folders_for_the_whole_selection(window):
+    from core import folders as fo
+    fo.create(window.con, "Setentas", [artist_id(window, "Almendra")])
+    menu = QMenu()
+    both = [artist_id(window, "Almendra"), artist_id(window, "Pescado Rabioso")]
+    actions = window._folder_actions(menu, both)
+    texts = [a.text() for a in actions]
+    assert "Setentas" in texts and "Nueva carpeta..." in texts
+    assert "Sacar de «Setentas»" in texts

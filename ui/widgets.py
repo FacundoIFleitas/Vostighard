@@ -17,6 +17,7 @@ FLASH_MS = 800
 NEW_COLLECTION = "new"
 KIND_NAMES = {"artist": ("Artista", "artistas"), "album": ("Álbum", "álbumes"), "track": ("Tema", "temas")}
 CARD_W, CARD_H, CARD_COVER, CARD_OFFSET = 250, 60, 44, 14
+FOLDER_ROLE = Qt.UserRole + 3   # grid items that are artist folders
 
 
 def encode_items(refs):
@@ -236,11 +237,22 @@ def _make_drag_source(view):
 
 
 class DragGrid(DragPreview, QListWidget):
-    """Icon grid of artists or albums; dragging carries (kind, id) of the selected items."""
+    """Icon grid of artists or albums; dragging carries (kind, id) of the selected items.
+    expand(item) may give the refs of an item that stands for several (a folder).
+    With accepts(target, sources) set, items of the grid can be dropped on another item
+    of the same grid: the target lights up and dropped_on(target, sources) is emitted."""
+
+    dropped_on = Signal(object, list)
 
     def __init__(self, kind, icon_size, grid_size):
         super().__init__()
         self.kind = kind
+        self.expand = None
+        self.accepts = None
+        self.glow_item = None
+        self.glow = 0.0
+        self.animation = QVariantAnimation(self)
+        self.animation.valueChanged.connect(self._set_glow)
         self.setViewMode(QListWidget.IconMode)
         self.setIconSize(icon_size)
         self.setGridSize(grid_size)
@@ -251,11 +263,106 @@ class DragGrid(DragPreview, QListWidget):
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         _make_drag_source(self)   # after setMovement(Static), which turns dragging off
 
+    def accept_drops_on_items(self, accepts):
+        self.accepts = accepts
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.setAcceptDrops(True)
+        self.viewport().setAcceptDrops(True)
+
     def mimeTypes(self):
         return [MIME_TYPE]
 
     def mimeData(self, items):
-        return encode_items([(self.kind, it.data(Qt.UserRole)) for it in items])
+        refs = []
+        for it in items:
+            for ref in (self.expand(it) if self.expand else None) or [(self.kind, it.data(Qt.UserRole))]:
+                if ref not in refs:
+                    refs.append(ref)
+        return encode_items(refs)
+
+    def _drop_target(self, e):
+        if self.accepts is None or e.source() is not self:
+            return None
+        it = self.itemAt(e.position().toPoint())
+        sources = self.selectedItems()
+        if it is None or it in sources or not self.accepts(it, sources):
+            return None
+        return it
+
+    def _set_glow(self, value):
+        self.glow = value
+        self.viewport().update()
+
+    def _glow_on(self, it):
+        if it is self.glow_item:
+            return
+        self.glow_item = it
+        self.animation.stop()
+        self.animation.setKeyValues([])
+        if it is None:
+            self._set_glow(0.0)
+            return
+        self.animation.setDuration(GLOW_MS)
+        self.animation.setStartValue(0.0)
+        self.animation.setEndValue(1.0)
+        self.animation.start()
+
+    def flash(self, it):
+        """Brief light on an item, to show where something went."""
+        self.glow_item = it
+        self.animation.stop()
+        self.animation.setKeyValues([])
+        self.animation.setDuration(FLASH_MS)
+        self.animation.setStartValue(0.0)
+        self.animation.setKeyValueAt(0.2, 1.0)
+        self.animation.setEndValue(0.0)
+        self.animation.start()
+
+    def dragEnterEvent(self, e):
+        if self.accepts is not None and e.source() is self:
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dragMoveEvent(self, e):
+        it = self._drop_target(e)
+        self._glow_on(it)
+        if it is not None:
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dragLeaveEvent(self, e):
+        self._glow_on(None)
+
+    def dropEvent(self, e):
+        it = self._drop_target(e)
+        self._glow_on(None)
+        if it is None:
+            e.ignore()
+            return
+        e.setDropAction(Qt.IgnoreAction)   # nothing moves in the grid; the owner rebuilds it
+        e.accept()
+        sources = self.selectedItems()
+        target = (it.data(Qt.UserRole), it.data(FOLDER_ROLE))
+        dropped = [(s.data(Qt.UserRole), s.data(FOLDER_ROLE)) for s in sources]
+        QTimer.singleShot(0, lambda: self.dropped_on.emit(target, dropped))
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if self.glow_item is None or not self.glow:
+            return
+        try:
+            rect = QRectF(self.visualItemRect(self.glow_item))
+        except RuntimeError:   # the item was deleted when the grid was rebuilt
+            self.glow_item = None
+            return
+        p = QPainter(self.viewport())
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(_orange(255 * self.glow), 2))
+        p.setBrush(_orange(60 * self.glow))
+        p.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 8, 8)
+        p.end()
 
     def drag_preview(self, items):
         return _icon_pixmap(items[0].icon()), items[0].text().split("\n")[0]
