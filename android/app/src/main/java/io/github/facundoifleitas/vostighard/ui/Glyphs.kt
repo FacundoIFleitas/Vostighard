@@ -38,4 +38,14 @@ object Glyphs {
         lineTo(4f, 12f); lineTo(12f, 20f); lineTo(13.41f, 18.59f); lineTo(7.83f, 13f); lineTo(20f, 13f); close()
     }
     val More = glyph("more") { dot(12f, 6f); dot(12f, 12f); dot(12f, 18f) }
+    val Library = glyph("library") {
+        moveTo(4f, 4f); lineTo(7f, 4f); lineTo(7f, 20f); lineTo(4f, 20f); close()
+        moveTo(9.5f, 4f); lineTo(12.5f, 4f); lineTo(12.5f, 20f); lineTo(9.5f, 20f); close()
+        moveTo(15f, 5f); lineTo(17.9f, 4.2f); lineTo(21f, 19.2f); lineTo(18.1f, 20f); close()
+    }
+    val Collection = glyph("collection") {
+        moveTo(7f, 3f); lineTo(17f, 3f); lineTo(17f, 5f); lineTo(7f, 5f); close()
+        moveTo(5f, 7f); lineTo(19f, 7f); lineTo(19f, 9f); lineTo(5f, 9f); close()
+        moveTo(3f, 11f); lineTo(21f, 11f); lineTo(21f, 21f); lineTo(3f, 21f); close()
+    }
 }

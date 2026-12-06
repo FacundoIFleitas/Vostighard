@@ -5,13 +5,26 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 
 class NotPairedException : IOException("Dispositivo no vinculado")
+
+/** The PC has no session for this phone (nothing started yet, or the server restarted). */
+class NoSessionException : IOException("No hay nada sonando")
+
+/** The PC refused the request; message is its explanation, in Spanish. */
+class RefusedException(message: String) : IOException(message)
 
 @Serializable
 data class Me(val device: String)
@@ -65,6 +78,27 @@ data class AlbumDetail(
     val tracks: List<Track>,
 )
 
+@Serializable
+data class CollectionSummary(val id: Long, val name: String, val tracks: Int)
+
+@Serializable
+data class NamedArtist(val id: Long, val name: String)
+
+@Serializable
+data class CollectionDetail(
+    val id: Long,
+    val name: String,
+    val artists: List<NamedArtist>,
+    val albums: List<Album>,
+    val tracks: List<Track>,
+)
+
+@Serializable
+data class SessionState(val current: Track? = null, val next: Track? = null, val mode: String, val queued: Int = 0)
+
+@Serializable
+private data class Refusal(val detail: String = "")
+
 private val json = Json { ignoreUnknownKeys = true }
 
 /** Adds the pairing key, but only to HTTPS requests for the paired PC. */
@@ -88,19 +122,50 @@ class Api(private val server: Server, private val http: OkHttpClient) {
     suspend fun library(): Library = get("library")
     suspend fun artist(id: Long): ArtistDetail = get("artists/$id")
     suspend fun album(id: Long): AlbumDetail = get("albums/$id")
+    suspend fun collections(): List<CollectionSummary> = get("collections")
+    suspend fun collection(id: Long): CollectionDetail = get("collections/$id")
+
+    suspend fun start(kind: String, id: Long, mode: String, trackId: Long?): SessionState = post("session", buildJsonObject {
+        put("kind", kind)
+        put("id", id)
+        put("mode", mode)
+        trackId?.let { put("track_id", it) }
+    })
+    suspend fun next(): SessionState = post("session/next")
+    suspend fun previous(): SessionState = post("session/previous")
+    suspend fun mode(mode: String): SessionState = post("session/mode", buildJsonObject { put("mode", mode) })
+    suspend fun queue(trackIds: List<Long>, playNext: Boolean): SessionState = post("session/queue", buildJsonObject {
+        put("track_ids", JsonArray(trackIds.map { JsonPrimitive(it) }))
+        put("next", playNext)
+    })
+    suspend fun listened(trackId: Long) {
+        post<JsonObject>("session/listened", buildJsonObject { put("track_id", trackId) })
+    }
 
     fun cover(kind: String, id: Long, size: Int = 320) = "$base/covers/$kind/$id?size=$size"
     fun stream(trackId: Long) = "$base/tracks/$trackId/stream"
 
-    private suspend inline fun <reified T> get(path: String): T = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url("$base/$path")
-            .header("Authorization", "Bearer ${server.token}")
-            .build()
+    private suspend inline fun <reified T> get(path: String): T = call(Request.Builder().url("$base/$path"))
+
+    private suspend inline fun <reified T> post(path: String, body: JsonObject = JsonObject(emptyMap())): T =
+        call(Request.Builder().url("$base/$path").post(body.toString().toRequestBody(JSON)))
+
+    private suspend inline fun <reified T> call(builder: Request.Builder): T = withContext(Dispatchers.IO) {
+        val request = builder.header("Authorization", "Bearer ${server.token}").build()
         http.newCall(request).execute().use { response ->
-            if (response.code == 401) throw NotPairedException()
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            json.decodeFromString<T>(response.body.string())
+            val text = response.body.string()
+            when {
+                response.code == 401 -> throw NotPairedException()
+                response.code == 404 && request.url.encodedPath.contains("/session") -> throw NoSessionException()
+                response.code == 400 -> throw RefusedException(
+                    runCatching { json.decodeFromString<Refusal>(text).detail }.getOrDefault("La PC rechazó el pedido"))
+                !response.isSuccessful -> throw IOException("HTTP ${response.code}")
+            }
+            json.decodeFromString<T>(text)
         }
+    }
+
+    private companion object {
+        val JSON = "application/json".toMediaType()
     }
 }

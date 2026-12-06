@@ -136,3 +136,79 @@ def test_a_request_connection_can_be_closed_from_another_thread(tmp_path):
     closer.start()
     closer.join()
     assert errors == []
+
+
+def start(client, **body):
+    response = client.post("/api/v1/session", json=body)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_album_plays_in_order_with_the_next_track_announced(setup):
+    client, con, _ = setup
+    album = ids(con, "albums", "title", "Pappo's Blues Vol 1")
+    state = start(client, kind="album", id=album, mode="sequential")
+    assert state["current"]["title"] == "01 - Algo ha cambiado"
+    assert state["next"]["title"] == "02 - Hansen"
+    assert "path" not in state["current"]
+    state = client.post("/api/v1/session/next").json()
+    assert state["current"]["title"] == "02 - Hansen"
+    assert client.post("/api/v1/session/previous").json()["current"]["title"] == "01 - Algo ha cambiado"
+    assert client.post("/api/v1/session/previous").json()["current"] is None   # nothing before: restart
+
+
+def test_start_from_a_track_and_queue_first(setup):
+    client, con, _ = setup
+    hansen = ids(con, "tracks", "title", "02 - Hansen")
+    state = start(client, kind="artist", id=ids(con, "artists", "name", "Pappo"), mode="sequential", track_id=hansen)
+    assert state["current"]["id"] == hansen
+    boogie = ids(con, "tracks", "title", "01 - Stratocaster boogie")
+    state = client.post("/api/v1/session/queue", json={"track_ids": [boogie], "next": True}).json()
+    assert state["next"]["id"] == boogie and state["queued"] == 1
+    assert client.post("/api/v1/session/next").json()["current"]["id"] == boogie
+
+
+def test_decay_in_a_collection_shares_weights_and_plays_with_the_desktop(setup):
+    client, con, _ = setup
+    cid = col.create(con, "Todo")
+    for name in ("Pappo", "Pappo's Blues", "Spinetta"):
+        col.add(con, cid, "artist", ids(con, "artists", "name", name))
+    state = start(client, kind="collection", id=cid, mode="decay")
+    first = state["current"]["id"]
+    assert client.post("/api/v1/session/listened", json={"track_id": first}).json() == {"ok": True}
+    saved = {r[0]: r[1] for r in con.execute("SELECT track_id, weight FROM track_weights WHERE collection_id = ?", (cid,))}
+    assert saved[first] < 1.0 and max(saved.values()) == 1.0
+    assert con.execute("SELECT plays FROM play_stats WHERE track_id = ?", (first,)).fetchone()[0] == 1
+    other = next(r[0] for r in con.execute("SELECT id FROM tracks") if r[0] != first)
+    assert client.post("/api/v1/session/listened", json={"track_id": other}).status_code == 400   # never played here
+
+
+def test_changing_mode_keeps_the_current_track(setup):
+    client, con, _ = setup
+    album = ids(con, "albums", "title", "Un mañana")
+    state = start(client, kind="album", id=album, mode="sequential")
+    current = state["current"]["id"]
+    state = client.post("/api/v1/session/mode", json={"mode": "shuffle"}).json()
+    assert state["mode"] == "shuffle" and state["current"]["id"] == current
+    assert client.post("/api/v1/session/mode", json={"mode": "inventado"}).status_code == 400
+
+
+def test_session_errors(setup):
+    client, con, _ = setup
+    assert client.post("/api/v1/session/next").status_code == 404   # nothing playing yet
+    assert client.post("/api/v1/session", json={"kind": "disco", "id": 1}).status_code == 400
+    assert client.post("/api/v1/session", json={"kind": "album", "id": 9999}).status_code == 400
+    cid = col.create(con, "Vacía")
+    assert client.post("/api/v1/session", json={"kind": "collection", "id": cid}).status_code == 400
+    album = ids(con, "albums", "title", "Un mañana")
+    other = ids(con, "tracks", "title", "02 - Hansen")
+    assert client.post("/api/v1/session", json={"kind": "album", "id": album, "track_id": other}).status_code == 400
+
+
+def test_each_device_has_its_own_session(setup):
+    client, con, _ = setup
+    other = TestClient(client.app)
+    other.headers["Authorization"] = f"Bearer {devices.pair(con, 'Tablet')}"
+    start(client, kind="album", id=ids(con, "albums", "title", "Un mañana"), mode="sequential")
+    assert other.post("/api/v1/session/next").status_code == 404
+    assert TestClient(client.app).post("/api/v1/session/next").status_code == 401

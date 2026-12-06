@@ -8,6 +8,12 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import io.github.facundoifleitas.vostighard.data.AuthInterceptor
 import io.github.facundoifleitas.vostighard.data.Pairing
+import io.github.facundoifleitas.vostighard.playback.Sequencer
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import androidx.core.content.edit
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -22,6 +28,26 @@ class VostighardApp : Application(), SingletonImageLoader.Factory {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
+    }
+
+    /** Set while the playback service runs (same process). */
+    val sequencer = MutableStateFlow<Sequencer?>(null)
+
+    private val modeState by lazy {
+        MutableStateFlow(getSharedPreferences("player", MODE_PRIVATE).getString("mode", "decay") ?: "decay")
+    }
+    val playMode: StateFlow<String> get() = modeState
+
+    fun setPlayMode(mode: String) {
+        modeState.value = mode
+        getSharedPreferences("player", MODE_PRIVATE).edit { putString("mode", mode) }
+    }
+
+    private val noticeFlow = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val notices: SharedFlow<String> get() = noticeFlow
+
+    fun notify(text: String) {
+        noticeFlow.tryEmit(text)
     }
 
     override fun onCreate() {

@@ -5,7 +5,9 @@ import android.content.Intent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -18,11 +20,15 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import io.github.facundoifleitas.vostighard.MainActivity
 import io.github.facundoifleitas.vostighard.VostighardApp
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 
 /** Plays in the background, with the notification, lock screen and headset controls. */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private var sequencer: Sequencer? = null
+    private val scope = MainScope()
 
     override fun onCreate() {
         super.onCreate()
@@ -40,37 +46,48 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        val sequencer = Sequencer(app, player, scope)
+        this.sequencer = sequencer
+        app.sequencer.value = sequencer
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, player)
+        session = MediaSession.Builder(this, ServerOrder(player, sequencer))
             .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader.Builder(this).setDataSourceFactory(dataSource).build()))
             .setSessionActivity(openApp)
-            .setCallback(Callback(app))
+            .setCallback(Callback())
             .build()
     }
 
-    /** Only this app may load songs, and only from the paired PC; others (Bluetooth, the
-     *  lock screen) can still play, pause and skip. */
-    private inner class Callback(private val app: VostighardApp) : MediaSession.Callback {
+    /** Previous and next, from the app, the notification or a headset, ask the PC. */
+    private class ServerOrder(player: Player, private val sequencer: Sequencer) : ForwardingPlayer(player) {
+        override fun seekToPrevious() = sequencer.previous()
+        override fun seekToPreviousMediaItem() = sequencer.previous()
+
+        override fun seekToNext() {
+            if (wrappedPlayer.hasNextMediaItem() || !sequencer.active) super.seekToNext() else sequencer.skip()
+        }
+
+        override fun seekToNextMediaItem() = seekToNext()
+
+        override fun getAvailableCommands(): Player.Commands =
+            super.getAvailableCommands().buildUpon()
+                .addAll(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .apply { if (sequencer.active) addAll(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) }
+                .build()
+
+        override fun isCommandAvailable(command: Int) = availableCommands.contains(command)
+    }
+
+    /** Songs are only loaded by the sequencer; other apps (Bluetooth, the lock screen) can
+     *  play, pause and skip, but not load anything. */
+    private class Callback : MediaSession.Callback {
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: List<MediaItem>,
-        ): ListenableFuture<List<MediaItem>> {
-            val host = app.pairing.current.value?.host
-            val resolved = mediaItems.map { item ->
-                val uri = item.requestMetadata.mediaUri
-                if (controller.packageName != packageName || host == null || uri == null ||
-                    uri.scheme != "https" || uri.host != host
-                ) {
-                    return Futures.immediateFailedFuture(UnsupportedOperationException())
-                }
-                item.buildUpon().setUri(uri).build()
-            }
-            return Futures.immediateFuture(resolved)
-        }
+        ): ListenableFuture<List<MediaItem>> = Futures.immediateFailedFuture(UnsupportedOperationException())
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -83,6 +100,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        val app = application as VostighardApp
+        if (app.sequencer.value === sequencer) app.sequencer.value = null
+        sequencer?.release()
+        scope.cancel()
         session?.run {
             player.release()
             release()

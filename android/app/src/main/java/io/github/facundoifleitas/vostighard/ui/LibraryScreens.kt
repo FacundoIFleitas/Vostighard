@@ -47,6 +47,11 @@ import io.github.facundoifleitas.vostighard.data.Album
 import io.github.facundoifleitas.vostighard.data.AlbumDetail
 import io.github.facundoifleitas.vostighard.data.Artist
 import io.github.facundoifleitas.vostighard.data.Folder
+import io.github.facundoifleitas.vostighard.data.Track
+import io.github.facundoifleitas.vostighard.playback.Sequencer
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private val TILE = 140.dp
 
@@ -154,7 +159,10 @@ fun FolderScreen(folderId: Long, name: String, onBack: () -> Unit, onArtist: (Lo
     Loaded(folderId, { api.library().artists.filter { it.folderId == folderId } }) { members ->
         Grid {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                ScreenHeader(name, plural(members.size, "artista", "artistas"), onBack)
+                Column {
+                    ScreenHeader(name, plural(members.size, "artista", "artistas"), onBack)
+                    PlayButton("folder", folderId, Modifier.padding(start = 12.dp, bottom = 8.dp))
+                }
             }
             items(members, key = { it.id }) { artist -> ArtistTile(artist) { onArtist(artist.id) } }
         }
@@ -172,7 +180,10 @@ fun ArtistScreen(artistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit) {
                     Row(Modifier.padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Cover(api.cover("artist", artist.id), artist.name, Modifier.size(120.dp))
                         Spacer(Modifier.width(16.dp))
-                        Text(plural(artist.albums.size, "álbum", "álbumes"), color = Muted)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(plural(artist.albums.size, "álbum", "álbumes"), color = Muted)
+                            PlayButton("artist", artist.id)
+                        }
                     }
                 }
             }
@@ -194,30 +205,68 @@ fun AlbumScreen(albumId: Long, player: PlayerState?, onBack: () -> Unit, onArtis
     val api = LocalApi.current
     Loaded(albumId, { api.album(albumId) }) { album ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
-            item { AlbumHeader(album, player, onBack, onArtist) }
+            item { AlbumHeader(album, onBack, onArtist) }
             itemsIndexed(album.tracks, key = { _, t -> t.id }) { index, track ->
-                val playing = player?.mediaId == track.id.toString()
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clickable(enabled = player != null) { player?.play(api, album.tracks, index) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("${index + 1}", color = if (playing) Orange else Muted, modifier = Modifier.width(32.dp))
-                    Text(
-                        track.title, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        color = if (playing) Orange else TextColor,
-                        fontWeight = if (playing) FontWeight.Bold else FontWeight.Normal,
-                    )
-                    Text(formatDuration(track.duration), color = Muted, modifier = Modifier.padding(start = 12.dp))
-                }
+                TrackRow(track, "${index + 1}", player) { it.start("album", album.id, track.id) }
             }
         }
     }
 }
 
+/** A track: tap plays it (with what start() says), long press offers the queue. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AlbumHeader(album: AlbumDetail, player: PlayerState?, onBack: () -> Unit, onArtist: (Long) -> Unit) {
+fun TrackRow(track: Track, number: String, player: PlayerState?, detail: String? = null, start: (Sequencer) -> Unit) {
+    val app = app()
+    val sequencer by app.sequencer.collectAsStateWithLifecycle()
+    var menu by remember { mutableStateOf(false) }
+    val playing = player?.mediaId == track.id.toString()
+    Box {
+        Row(
+            Modifier.fillMaxWidth()
+                .combinedClickable(enabled = sequencer != null, onClick = { sequencer?.let(start) }, onLongClick = { menu = true })
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(number, color = if (playing) Orange else Muted, modifier = Modifier.width(32.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    track.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = if (playing) Orange else TextColor,
+                    fontWeight = if (playing) FontWeight.Bold else FontWeight.Normal,
+                )
+                if (detail != null) {
+                    Text(detail, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Text(formatDuration(track.duration), color = Muted, modifier = Modifier.padding(start = 12.dp))
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(text = { Text("Reproducir a continuación") }, onClick = {
+                menu = false
+                sequencer?.queue(listOf(track.id), playNext = true)
+            })
+            DropdownMenuItem(text = { Text("Agregar a la cola") }, onClick = {
+                menu = false
+                sequencer?.queue(listOf(track.id), playNext = false)
+            })
+        }
+    }
+}
+
+/** Plays an album, artist, folder or collection in the chosen mode. */
+@Composable
+fun PlayButton(kind: String, id: Long, modifier: Modifier = Modifier) {
+    val sequencer by app().sequencer.collectAsStateWithLifecycle()
+    Button(enabled = sequencer != null, onClick = { sequencer?.start(kind, id) }, modifier = modifier) {
+        Icon(Glyphs.Play, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Reproducir")
+    }
+}
+
+@Composable
+private fun AlbumHeader(album: AlbumDetail, onBack: () -> Unit, onArtist: (Long) -> Unit) {
     val api = LocalApi.current
     Column {
         ScreenHeader(album.title, onBack = onBack)
@@ -236,11 +285,7 @@ private fun AlbumHeader(album: AlbumDetail, player: PlayerState?, onBack: () -> 
                     color = Muted, style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(4.dp))
-                Button(enabled = player != null && album.tracks.isNotEmpty(), onClick = { player?.play(api, album.tracks, 0) }) {
-                    Icon(Glyphs.Play, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Reproducir")
-                }
+                PlayButton("album", album.id)
             }
         }
     }

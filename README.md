@@ -133,6 +133,8 @@ Hay una app de Android, en la carpeta `android/`, para escuchar la música de la
 2. En la PC: `.venv/bin/python -m tools.install_server` deja el servidor andando y publicado en tu red.
 3. `.venv/bin/python -m server pair "Celular"` muestra un código QR: escanealo desde la app. Con `python -m server devices` y `revoke N` ves y desvinculás dispositivos.
 
+En el celular están la biblioteca (con tus carpetas) y las colecciones, con los mismos tres modos. El orden lo decide la PC, así que el decaimiento funciona igual que en la computadora: lo que escuchás en el celular cuenta en "Escuchas" y baja la probabilidad del tema en esa colección. Manteniendo apretado un tema: "Reproducir a continuación" o "Agregar a la cola".
+
 ## Calidad de sonido
 
 - **Gapless**: los discos en vivo o conceptuales suenan sin cortes entre temas.

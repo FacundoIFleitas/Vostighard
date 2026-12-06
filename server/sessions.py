@@ -1,0 +1,134 @@
+"""What each paired device is playing. The order comes from the same PlayOrder the desktop
+uses, so modes, decay weights and the queue behave alike; the phone only plays what it is
+told and reports when a track counts as listened."""
+import threading
+import time
+
+from core import collection as col
+from core import folders as fo
+from core import stats, weights
+from core.modes import MODES, DecayShuffle
+from player.play_order import PlayOrder
+
+IDLE_SECONDS = 12 * 3600   # a session nobody touched for this long is forgotten
+
+SOURCES = {
+    "collection": col.tracks,
+    "album": col.tracks_of_album,
+    "artist": col.tracks_of_artist,
+    "folder": fo.tracks,
+}
+
+
+class SessionError(Exception):
+    pass
+
+
+class Session:
+    def __init__(self, kind, item_id, mode):
+        self.kind, self.item_id = kind, item_id
+        self.order = PlayOrder()
+        self.order.mode_name = mode
+        self.lock = threading.Lock()
+        self.used = time.monotonic()
+
+    @property
+    def collection_id(self):
+        return self.item_id if self.kind == "collection" else None
+
+    def saved_weights(self, con):
+        if self.collection_id is None or self.order.mode_name != "decay":
+            return None
+        return weights.load(con, self.collection_id)
+
+    def state(self):
+        return {"current": self.order.current, "next": self.order.peek(),
+                "mode": self.order.mode_name, "source": {"kind": self.kind, "id": self.item_id},
+                "queued": len(self.order.queue)}
+
+
+class Sessions:
+    """One session per device."""
+
+    def __init__(self):
+        self.by_device = {}
+        self.lock = threading.Lock()
+
+    def start(self, con, device_id, kind, item_id, mode, track_id=None):
+        if kind not in SOURCES:
+            raise SessionError("Origen desconocido")
+        if mode not in MODES:
+            raise SessionError("Modo desconocido")
+        tracks = SOURCES[kind](con, item_id)
+        if not tracks:
+            raise SessionError("No hay temas para reproducir")
+        first = None
+        if track_id is not None:
+            first = next((t for t in tracks if t["id"] == track_id), None)
+            if first is None:
+                raise SessionError("Ese tema no está en lo que querés reproducir")
+        session = Session(kind, item_id, mode)
+        session.order.start(tracks, first, session.saved_weights(con))
+        with self.lock:
+            self._forget_idle()
+            self.by_device[device_id] = session
+        return session.state()
+
+    def get(self, device_id):
+        with self.lock:
+            session = self.by_device.get(device_id)
+        if session is None:
+            raise KeyError(device_id)
+        session.used = time.monotonic()
+        return session
+
+    def next(self, device_id):
+        session = self.get(device_id)
+        with session.lock:
+            session.order.advance()
+            return session.state()
+
+    def previous(self, device_id):
+        """The previous track, or current None if there is no history (restart the track)."""
+        session = self.get(device_id)
+        with session.lock:
+            if session.order.back() is None:
+                return {**session.state(), "current": None}
+            return session.state()
+
+    def set_mode(self, con, device_id, mode):
+        if mode not in MODES:
+            raise SessionError("Modo desconocido")
+        session = self.get(device_id)
+        with session.lock:
+            session.order.mode_name = mode
+            session.order.set_mode(mode, session.saved_weights(con))
+            return session.state()
+
+    def queue(self, con, device_id, track_ids, play_next):
+        tracks = [t for t in (col.track(con, i) for i in track_ids) if t is not None]
+        session = self.get(device_id)
+        with session.lock:
+            if play_next:
+                session.order.play_next(tracks)
+            else:
+                session.order.enqueue(tracks)
+            return session.state()
+
+    def listened(self, con, device_id, track_id):
+        """Count a play; in a collection's decay mode, lower its weight like the desktop does."""
+        session = self.get(device_id)
+        with session.lock:
+            order = session.order
+            track = next((t for t in order.history if t["id"] == track_id), None)
+            if track is None:
+                raise SessionError("Ese tema no sonó en esta sesión")
+            stats.record(con, track_id)
+            order.mode.register(track)
+            if session.collection_id is not None and isinstance(order.mode, DecayShuffle):
+                weights.save(con, session.collection_id, order.mode.weights)
+
+    def _forget_idle(self):
+        now = time.monotonic()
+        for device_id in [d for d, s in self.by_device.items() if now - s.used > IDLE_SECONDS]:
+            del self.by_device[device_id]

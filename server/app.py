@@ -1,7 +1,7 @@
 import sqlite3
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 
 from core import __version__
@@ -11,6 +11,7 @@ from core.database import connect
 from core.search import search
 from server import API_VERSION, devices
 from server.covers import CACHE_DIR, thumbnail
+from server.sessions import SessionError, Sessions
 
 MEDIA_TYPES = {
     ".flac": "audio/flac", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".opus": "audio/ogg",
@@ -58,6 +59,20 @@ def create_app(db_path, cover_cache=CACHE_DIR):
         return found
 
     app = FastAPI(title="Vostighard", docs_url=None, redoc_url=None, openapi_url=None)
+    sessions = Sessions()
+
+    def playing(call):
+        """Run a session call; 404 if the device has no session (e.g. the server restarted)."""
+        try:
+            state = call()
+            if state is not None:
+                state = {**state, "current": state["current"] and _track(state["current"]),
+                         "next": state["next"] and _track(state["next"])}
+            return state
+        except KeyError:
+            raise HTTPException(404, "No hay nada sonando")
+        except SessionError as e:
+            raise HTTPException(400, str(e))
 
     @app.get("/api/v1/info")
     def info():
@@ -143,6 +158,38 @@ def create_app(db_path, cover_cache=CACHE_DIR):
             raise HTTPException(404, "No se encuentra el archivo")
         path = Path(t["path"])
         return FileResponse(path, media_type=MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"))
+
+    @api.post("/session")
+    def start(kind: str = Body(), id: int = Body(), mode: str = Body("decay"), track_id: int | None = Body(None),
+              dev=Depends(device), con=Depends(db)):
+        """Play a collection, album, artist or folder; the server keeps the order."""
+        return playing(lambda: sessions.start(con, dev["id"], kind, id, mode, track_id))
+
+    @api.get("/session")
+    def session_state(dev=Depends(device)):
+        return playing(lambda: sessions.get(dev["id"]).state())
+
+    @api.post("/session/next")
+    def session_next(dev=Depends(device)):
+        return playing(lambda: sessions.next(dev["id"]))
+
+    @api.post("/session/previous")
+    def session_previous(dev=Depends(device)):
+        return playing(lambda: sessions.previous(dev["id"]))
+
+    @api.post("/session/mode")
+    def session_mode(mode: str = Body(embed=True), dev=Depends(device), con=Depends(db)):
+        return playing(lambda: sessions.set_mode(con, dev["id"], mode))
+
+    @api.post("/session/queue")
+    def session_queue(track_ids: list[int] = Body(max_length=5000), next: bool = Body(False),
+                      dev=Depends(device), con=Depends(db)):
+        return playing(lambda: sessions.queue(con, dev["id"], track_ids, next))
+
+    @api.post("/session/listened")
+    def session_listened(track_id: int = Body(embed=True), dev=Depends(device), con=Depends(db)):
+        playing(lambda: sessions.listened(con, dev["id"], track_id))
+        return {"ok": True}
 
     app.include_router(api)
     return app

@@ -1,8 +1,6 @@
 package io.github.facundoifleitas.vostighard.ui
 
 import android.content.ComponentName
-import androidx.core.net.toUri
-import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,7 +13,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,16 +40,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import io.github.facundoifleitas.vostighard.data.Api
-import io.github.facundoifleitas.vostighard.data.Track
+import io.github.facundoifleitas.vostighard.playback.FORMAT_EXTRA
 import io.github.facundoifleitas.vostighard.playback.PlaybackService
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 
 /** What the playback service is doing, as Compose state. */
@@ -81,16 +79,10 @@ class PlayerState(val controller: MediaController) : Player.Listener {
         artist = m.artist?.toString().orEmpty()
         album = m.albumTitle?.toString().orEmpty()
         artwork = m.artworkUri?.toString()
-        format = m.extras?.getString(FORMAT).orEmpty()
+        format = m.extras?.getString(FORMAT_EXTRA).orEmpty()
         isPlaying = controller.isPlaying
         hasMedia = controller.mediaItemCount > 0
         failed = controller.playerError != null
-    }
-
-    fun play(api: Api, tracks: List<Track>, index: Int) {
-        controller.setMediaItems(tracks.map { it.toMediaItem(api) }, index, 0)
-        controller.prepare()
-        controller.play()
     }
 
     /** Play or pause; after a lost connection, play loads the song again where it stopped. */
@@ -99,34 +91,7 @@ class PlayerState(val controller: MediaController) : Player.Listener {
         Util.handlePlayPauseButtonAction(controller)
     }
 
-    fun stop() {
-        controller.stop()
-        controller.clearMediaItems()
-    }
-
     fun release() = controller.removeListener(this)
-
-    companion object {
-        const val FORMAT = "format"
-    }
-}
-
-private fun Track.toMediaItem(api: Api): MediaItem {
-    val uri = api.stream(id).toUri()
-    return MediaItem.Builder()
-        .setMediaId(id.toString())
-        .setUri(uri)
-        .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
-        .setMediaMetadata(
-            MediaMetadata.Builder()
-                .setTitle(title)
-                .setArtist(artist)
-                .setAlbumTitle(album)
-                .setArtworkUri(api.cover("album", albumId, 640).toUri())
-                .setExtras(Bundle().apply { putString(PlayerState.FORMAT, format.uppercase()) })
-                .build()
-        )
-        .build()
 }
 
 private const val CONNECTION_LOST = "Se cortó la conexión con la PC: tocá ▶ para seguir"
@@ -153,7 +118,7 @@ fun rememberPlayerState(): PlayerState? {
 fun MiniPlayer(player: PlayerState, onOpen: () -> Unit) {
     if (!player.hasMedia) return
     Row(
-        Modifier.fillMaxWidth().background(Panel).navigationBarsPadding().clickable(onClick = onOpen)
+        Modifier.fillMaxWidth().background(Panel).clickable(onClick = onOpen)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -218,6 +183,7 @@ fun NowPlayingScreen(player: PlayerState?, onBack: () -> Unit) {
                 Spacer(Modifier.weight(1f))
                 Text(formatDuration(duration / 1000.0), color = Muted, style = MaterialTheme.typography.bodySmall)
             }
+            ModeSelector()
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                 IconButton(onClick = { player.controller.seekToPrevious() }, modifier = Modifier.size(56.dp)) {
                     Icon(Glyphs.Previous, contentDescription = "Anterior", modifier = Modifier.size(32.dp))
@@ -234,6 +200,28 @@ fun NowPlayingScreen(player: PlayerState?, onBack: () -> Unit) {
                 }
             }
             Spacer(Modifier.width(1.dp))
+        }
+    }
+}
+
+val MODES = listOf("decay" to "Decaimiento", "shuffle" to "Aleatorio", "sequential" to "En orden")
+
+/** The play mode, shared with what is playing (the PC changes what comes next). */
+@Composable
+fun ModeSelector(modifier: Modifier = Modifier) {
+    val app = app()
+    val mode by app.playMode.collectAsStateWithLifecycle()
+    val sequencer by app.sequencer.collectAsStateWithLifecycle()
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((name, label) in MODES) {
+            FilterChip(
+                selected = mode == name,
+                onClick = { sequencer?.setMode(name) ?: app.setPlayMode(name) },
+                label = { Text(label) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = Orange, selectedLabelColor = Background,
+                ),
+            )
         }
     }
 }
