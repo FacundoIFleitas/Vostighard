@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,6 +65,7 @@ class PlayerState(val controller: MediaController) : Player.Listener {
     var format by mutableStateOf("")
     var isPlaying by mutableStateOf(false)
     var hasMedia by mutableStateOf(false)
+    var failed by mutableStateOf(false)
 
     init {
         controller.addListener(this)
@@ -82,6 +84,7 @@ class PlayerState(val controller: MediaController) : Player.Listener {
         format = m.extras?.getString(FORMAT).orEmpty()
         isPlaying = controller.isPlaying
         hasMedia = controller.mediaItemCount > 0
+        failed = controller.playerError != null
     }
 
     fun play(api: Api, tracks: List<Track>, index: Int) {
@@ -90,6 +93,7 @@ class PlayerState(val controller: MediaController) : Player.Listener {
         controller.play()
     }
 
+    /** Play or pause; after a lost connection, play loads the song again where it stopped. */
     @OptIn(UnstableApi::class)
     fun toggle() {
         Util.handlePlayPauseButtonAction(controller)
@@ -125,6 +129,8 @@ private fun Track.toMediaItem(api: Api): MediaItem {
         .build()
 }
 
+private const val CONNECTION_LOST = "Se cortó la conexión con la PC: tocá ▶ para seguir"
+
 /** Connects to the playback service while the screen exists. */
 @Composable
 fun rememberPlayerState(): PlayerState? {
@@ -147,13 +153,18 @@ fun rememberPlayerState(): PlayerState? {
 fun MiniPlayer(player: PlayerState, onOpen: () -> Unit) {
     if (!player.hasMedia) return
     Row(
-        Modifier.fillMaxWidth().background(Panel).clickable(onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().background(Panel).navigationBarsPadding().clickable(onClick = onOpen)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(player.artwork, player.album, Modifier.size(48.dp), 4.dp, showName = false)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(player.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(player.artist, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            if (player.failed) {
+                Text(CONNECTION_LOST, color = Orange, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text(player.artist, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+            }
         }
         IconButton(onClick = player::toggle) {
             Icon(if (player.isPlaying) Glyphs.Pause else Glyphs.Play, contentDescription = if (player.isPlaying) "Pausa" else "Reproducir")
@@ -188,7 +199,9 @@ fun NowPlayingScreen(player: PlayerState?, onBack: () -> Unit) {
             Text(player.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(listOf(player.artist, player.album).filter { it.isNotEmpty() }.joinToString(" — "),
                 color = Muted, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (player.format.isNotEmpty()) {
+            if (player.failed) {
+                Text(CONNECTION_LOST, color = Orange, textAlign = TextAlign.Center)
+            } else if (player.format.isNotEmpty()) {
                 Text(player.format, color = Orange, style = MaterialTheme.typography.labelMedium)
             }
             Slider(

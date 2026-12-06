@@ -7,7 +7,7 @@ from core import folders as fo
 from core.database import connect
 from core.importer import import_library
 from server import devices
-from server.app import create_app
+from server.app import create_app, open_db
 
 
 @pytest.fixture
@@ -118,3 +118,21 @@ def test_covers_are_thumbnails(setup, tmp_path):
     spinetta = ids(con, "artists", "name", "Spinetta")
     assert client.get(f"/api/v1/covers/artist/{spinetta}").status_code == 404
     assert client.get(f"/api/v1/covers/disco/{pappo}").status_code == 404
+
+
+def test_a_request_connection_can_be_closed_from_another_thread(tmp_path):
+    import threading
+    connect(tmp_path / "t.db").close()
+    con = open_db(tmp_path / "t.db")
+    errors = []
+
+    def close():
+        try:
+            con.close()
+        except Exception as e:
+            errors.append(e)
+
+    closer = threading.Thread(target=close)
+    closer.start()
+    closer.join()
+    assert errors == []

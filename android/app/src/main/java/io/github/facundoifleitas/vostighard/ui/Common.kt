@@ -41,6 +41,8 @@ import io.github.facundoifleitas.vostighard.VostighardApp
 import io.github.facundoifleitas.vostighard.data.Api
 import io.github.facundoifleitas.vostighard.data.NotPairedException
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.delay
+import coil3.network.HttpException
 
 val LocalApi = staticCompositionLocalOf<Api> { error("Api not provided") }
 
@@ -52,9 +54,20 @@ private val tones = listOf(0xFF2A2420, 0xFF242A2A, 0xFF262230, 0xFF2A2226, 0xFF2
 private fun tone(text: String) = Color(tones[text.sumOf { it.code } % tones.size])
 
 /** A cover shown whole (dark bands if it isn't square); the name on a coloured square if there is none. */
+private const val COVER_RETRIES = 3
+
 @Composable
 fun Cover(url: String?, name: String, modifier: Modifier = Modifier, corner: Dp = 6.dp, showName: Boolean = true) {
     var loaded by remember(url) { mutableStateOf(false) }
+    var attempt by remember(url) { mutableIntStateOf(0) }
+    var retry by remember(url) { mutableStateOf(false) }
+    LaunchedEffect(retry) {
+        if (retry) {   // a failed download (not "no image", which is a 404) gets a few more tries
+            delay(1500L * (attempt + 1))
+            attempt++
+            retry = false
+        }
+    }
     Box(
         modifier.clip(RoundedCornerShape(corner)).background(if (loaded) CoverBack else tone(name)),
         contentAlignment = Alignment.Center,
@@ -68,9 +81,14 @@ fun Cover(url: String?, name: String, modifier: Modifier = Modifier, corner: Dp 
         }
         if (url != null) {
             AsyncImage(
-                model = url, contentDescription = null, contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(),
-                onState = { loaded = it is AsyncImagePainter.State.Success },
+                model = if (attempt == 0) url else "$url&retry=$attempt", contentDescription = null,
+                contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
+                onState = { state ->
+                    loaded = state is AsyncImagePainter.State.Success
+                    if (state is AsyncImagePainter.State.Error && attempt < COVER_RETRIES && !isMissing(state)) {
+                        retry = true
+                    }
+                },
             )
         }
     }
@@ -139,6 +157,9 @@ fun ErrorView(error: Throwable?, retry: () -> Unit) {
         }
     }
 }
+
+private fun isMissing(state: AsyncImagePainter.State.Error) =
+    (state.result.throwable as? HttpException)?.response?.code == 404
 
 fun formatDuration(seconds: Double?): String {
     if (seconds == null || seconds.isNaN() || seconds < 0) return ""

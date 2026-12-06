@@ -32,12 +32,19 @@ def _album(a, artist=None):
     return out
 
 
+def open_db(db_path):
+    """One connection per request. FastAPI may close it from another worker thread than the
+    one that opened it, so SQLite's same-thread check is off (it is never used concurrently)."""
+    con = sqlite3.connect(db_path, timeout=10, check_same_thread=False)
+    con.row_factory = sqlite3.Row
+    return con
+
+
 def create_app(db_path, cover_cache=CACHE_DIR):
     connect(db_path).close()   # creates or migrates the schema once
 
     def db():
-        con = sqlite3.connect(db_path, timeout=10)
-        con.row_factory = sqlite3.Row
+        con = open_db(db_path)
         try:
             yield con
         finally:
