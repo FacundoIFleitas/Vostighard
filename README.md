@@ -125,15 +125,37 @@ Un tema cuenta como **escuchado** si sonó 30 segundos, o la mitad si es más co
 | Botones laterales del mouse, Alt+← / Alt+→ | Página anterior / siguiente |
 | Teclas multimedia | Reproducir, pausa, anterior, siguiente |
 
-## En el celular (en desarrollo)
+## En el celular
 
-Hay una app de Android, en la carpeta `android/`, para escuchar la música de la PC desde el celular en cualquier lugar con internet, a través de [Tailscale](https://tailscale.com) (una red privada entre tus dispositivos: nada queda publicado en internet). Por ahora se instala desde Android Studio. Pasos:
+Hay una app de Android, en la carpeta `android/`, para escuchar la música de la PC desde el celular en cualquier lugar con internet, a través de [Tailscale](https://tailscale.com) (una red privada entre tus dispositivos: nada queda publicado en internet). Pasos:
 
 1. Instalá Tailscale en la PC y en el celular, con la misma cuenta, y activá en su consola **MagicDNS** y **HTTPS Certificates**.
 2. En la PC: `.venv/bin/python -m tools.install_server` deja el servidor andando y publicado en tu red.
-3. `.venv/bin/python -m server pair "Celular"` muestra un código QR: escanealo desde la app. Con `python -m server devices` y `revoke N` ves y desvinculás dispositivos.
+3. Instalá la app en el celular: el APK está en la página de [Releases](https://github.com/FacundoIFleitas/Vostighard/releases) (Android pide permitir instalar apps de esa fuente).
+4. En Vostighard, **Configuración → Celulares → Vincular un celular** muestra un código QR: escanealo desde la app. En esa misma ventana ves los celulares vinculados y los desvinculás. (Desde la terminal: `python -m server pair "Celular"`, `devices` y `revoke N`.)
 
 En el celular están la biblioteca (con tus carpetas) y las colecciones, con los mismos tres modos. El orden lo decide la PC, así que el decaimiento funciona igual que en la computadora: lo que escuchás en el celular cuenta en "Escuchas" y baja la probabilidad del tema en esa colección. Manteniendo apretado un tema: "Reproducir a continuación" o "Agregar a la cola". La lupa de la biblioteca busca artistas, discos y temas. Desde la pantalla de lo que suena, el ícono de la cola muestra lo que viene: tocando un tema salta a él, y manteniendo apretado uno de la cola se quita. Al abrir la app queda cargado, en pausa y en el mismo segundo, lo último que sonaba.
+
+La normalización de volumen se elige en el menú ⋮ de la biblioteca (apagada, por tema o por álbum) y usa las mediciones de la PC: con un celular vinculado, la PC mide la biblioteca en segundo plano aunque allá la normalización esté apagada.
+
+### Publicar la app
+
+El APK de Releases va firmado con una clave tuya, que vive fuera del proyecto. Se crea una sola vez:
+
+```bash
+mkdir -p ~/.config/vostighard && ~/android-studio/jbr/bin/keytool -genkeypair -v -keystore ~/.config/vostighard/vostighard-release.jks -alias vostighard -keyalg RSA -keysize 4096 -validity 10000
+```
+
+y después se anota en `~/.config/vostighard/signing.properties` (con `chmod 600`):
+
+```
+storeFile=/home/<usuario>/.config/vostighard/vostighard-release.jks
+storePassword=<la contraseña>
+keyAlias=vostighard
+keyPassword=<la contraseña>
+```
+
+Guardá una copia de la clave y de la contraseña en otro lado: una actualización firmada con otra clave no se instala encima de la app vieja. Con eso, `.venv/bin/python -m tools.build_apk` deja `dist/vostighard-android-<versión>.apk`, listo para subir a Releases.
 
 ## Calidad de sonido
 
@@ -179,7 +201,8 @@ Se ejecutan desde la carpeta del proyecto con `.venv/bin/python -m tools.<nombre
 | Herramienta | Para qué sirve |
 |---|---|
 | `install_desktop` | Agrega Vostighard al menú de aplicaciones (instalación desde el código) |
-| `install_server` | Deja corriendo el servidor para el celular y lo publica en tu red de Tailscale (en desarrollo) |
+| `install_server` | Deja corriendo el servidor para el celular y lo publica en tu red de Tailscale |
+| `build_apk` | Arma el APK firmado de la app del celular en la carpeta `dist/` |
 | `build_deb` | Arma el paquete `.deb` en la carpeta `dist/` |
 | `restore_backup [n]` | Lista o restaura copias de seguridad |
 | `export_collections [archivo.json]` | Exporta las colecciones a JSON |
