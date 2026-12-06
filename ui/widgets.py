@@ -1,11 +1,11 @@
 import html
 import json
 
-from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QMimeData, QPoint, QPropertyAnimation, QRectF, QSize, Qt,
-                            QVariantAnimation, Signal)
+from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QEvent, QMimeData, QObject, QPoint, QPropertyAnimation,
+                            QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QDrag, QFont, QFontMetrics, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QListWidget, QPushButton,
-                               QSlider, QStyle, QTableWidget, QTreeWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QListWidget,
+                               QPushButton, QSlider, QStyle, QTableWidget, QTreeWidget, QVBoxLayout, QWidget)
 
 from ui.icons import icon
 from ui.style import BACKGROUND, LINK, MUTED, ORANGE, TEXT
@@ -105,6 +105,51 @@ def drag_card(pixmap, title, subtitle, count, ratio=1.0):
     return out
 
 
+class DragGhost(QObject):
+    """Shows the drag card inside the window, following the cursor. The platform drag
+    image is not shown on GNOME/Wayland, so it is drawn here instead, everywhere."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self.label = QLabel(window)
+        self.label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.label.setStyleSheet("background: transparent;")
+        self.label.hide()
+        self.active = False
+        window.setAcceptDrops(True)   # so drag moves arrive anywhere in the window
+        QApplication.instance().installEventFilter(self)
+
+    def start(self, card):
+        self.label.setPixmap(card)
+        self.label.resize(card.deviceIndependentSize().toSize())
+        self.active = True
+
+    def stop(self):
+        self.active = False
+        self.label.hide()
+
+    def eventFilter(self, obj, e):
+        kind = e.type()
+        if not self.active or kind not in (QEvent.DragEnter, QEvent.DragMove, QEvent.DragLeave, QEvent.Drop):
+            return False
+        if not isinstance(obj, QWidget) or obj.window() is not self.window:
+            return False
+        if kind in (QEvent.DragEnter, QEvent.DragMove):
+            self.label.move(obj.mapTo(self.window, e.position().toPoint()))
+            self.label.show()
+            self.label.raise_()
+            if obj is self.window:   # empty parts of the window: follow, but no drop here
+                if kind == QEvent.DragEnter:
+                    e.acceptProposedAction()
+                else:
+                    e.ignore()
+                return True
+        elif kind == QEvent.DragLeave:
+            self.label.hide()   # shown again by the next widget's enter, if still inside
+        return obj is self.window
+
+
 class DragPreview:
     """Mixin for the drag sources: drags show a card of what is being dragged."""
 
@@ -121,11 +166,60 @@ class DragPreview:
         if not refs:
             return
         pixmap, title = self.drag_preview(items)
+        card = drag_card(pixmap, title, describe(refs), len(refs), self.devicePixelRatioF())
+        ghost = getattr(self.window(), "drag_ghost", None)
         drag = QDrag(self)
         drag.setMimeData(mime)
-        drag.setPixmap(drag_card(pixmap, title, describe(refs), len(refs), self.devicePixelRatioF()))
-        drag.setHotSpot(QPoint(0, 0))
-        drag.exec(Qt.CopyAction)
+        if ghost is not None:
+            ghost.start(card)
+            blank = QPixmap(1, 1)
+            blank.fill(Qt.transparent)
+            drag.setPixmap(blank)   # the ghost draws it; avoid a second card where the platform shows it
+        else:
+            drag.setPixmap(card)
+            drag.setHotSpot(QPoint(0, 0))
+        try:
+            drag.exec(Qt.CopyAction)
+        finally:
+            if ghost is not None:
+                ghost.stop()
+
+
+class Toast(QLabel):
+    """Short notice that fades in above the player bar and fades out by itself."""
+
+    SHOW_MS = 2600
+
+    def __init__(self, window, bottom_margin):
+        super().__init__(window)
+        self.setObjectName("toast")
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.bottom_margin = bottom_margin
+        self.effect = QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self.effect)
+        self.animation = QPropertyAnimation(self.effect, b"opacity", self)
+        self.animation.finished.connect(lambda: self.effect.opacity() == 0 and self.hide())
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(lambda: self._fade(0.0, 400))
+        self.hide()
+
+    def show_text(self, text):
+        self.setText(text)
+        self.adjustSize()
+        parent = self.parentWidget()
+        self.move((parent.width() - self.width()) // 2, parent.height() - self.bottom_margin - self.height())
+        self.show()
+        self.raise_()
+        self._fade(1.0, 160)
+        self.timer.start(self.SHOW_MS)
+
+    def _fade(self, end, ms):
+        self.animation.stop()
+        self.animation.setDuration(ms)
+        self.animation.setStartValue(self.effect.opacity() if self.isVisible() else 0.0)
+        self.animation.setEndValue(end)
+        self.animation.start()
 
 
 def _icon_pixmap(icon_):

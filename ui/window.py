@@ -4,13 +4,13 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRect, QSettings, QSize, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QPolygon, QShortcut
+from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QPolygon, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox,
                                QPushButton, QSplitter, QStackedWidget,
                                QTableWidgetItem, QTreeWidgetItem,
-                               QToolTip, QVBoxLayout, QWidget)
+                               QVBoxLayout, QWidget)
 
 from core import collection as col
 from core import stats
@@ -26,7 +26,7 @@ from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
 from ui.settings_dialog import SettingsDialog
 from ui.style import COVER_SIZE, EXCLUDED, HEADER_COVER, LINK, MUTED, ORANGE, STYLESHEET, format_duration
-from ui.widgets import DragGrid, DragTable, DragTree, PageHeader, PanelList, fade_in, link
+from ui.widgets import DragGhost, DragGrid, DragTable, DragTree, PageHeader, PanelList, Toast, fade_in, link
 
 APP_ICON = Path(__file__).resolve().parent.parent / "assets" / "vostighard.svg"
 
@@ -280,6 +280,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self._build_shortcuts()
         self._build_queue_panel()
         self.setCentralWidget(central)
+        self.drag_ghost = DragGhost(self)
+        self.toast = Toast(self, bottom_margin=88 + 16)
         self.setWindowTitle("Vostighard")
         self.setWindowIcon(QIcon(str(APP_ICON)))
         self.resize(1280, 780)
@@ -470,7 +472,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         col.take_out(self.con, cid, kind, item_id)
         self._refresh_panel(self._panel_id())
         self._collection_changed(cid)
-        QToolTip.showText(QCursor.pos(), f"Quitado de «{col.name_of(self.con, cid)}»")
+        self.toast.show_text(f"Quitado de «{col.name_of(self.con, cid)}»")
 
     def _add_to_collection(self, kind, item_id, cid):
         self._add_refs(None if cid == "new" else cid, [(kind, item_id)])
@@ -486,7 +488,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         adding, already, same_name = col.overlap(self.con, cid, refs)
         if adding and len(already) == len(adding):
             self.panel.flash(cid)
-            QToolTip.showText(QCursor.pos(), f"Ya estaba en «{name}»")
+            self._already_there(name, refs)
             return False
         skip = []
         if same_name:
@@ -501,8 +503,23 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self._collection_changed(cid)
         self.panel.flash(cid)
         added = len(adding) - len(already) - len(skip)
-        QToolTip.showText(QCursor.pos(), f"{plural(added, 'tema agregado', 'temas agregados')} a «{name}»")
+        text = f"{plural(added, 'tema agregado', 'temas agregados')} a «{name}»"
+        if already:
+            text += f" ({plural(len(already), 'ya estaba', 'ya estaban')})"
+        self.toast.show_text(text)
         return True
+
+    def _already_there(self, name, refs):
+        what = self._ref_name(*refs[0]) if len(refs) == 1 else "Todo lo que arrastraste"
+        QMessageBox.information(self, "Ya está en la colección",
+                                f"{what} ya está en «{name}».\nNo se agregó nada.")
+
+    def _ref_name(self, kind, item_id):
+        if kind == "artist":
+            return f"«{col.artist(self.con, item_id)['name']}»"
+        if kind == "album":
+            return f"El disco «{col.album(self.con, item_id)['title']}»"
+        return f"El tema «{col.track(self.con, item_id)['title']}»"
 
     def _confirm_repeated(self, name, same_name):
         """Asks what to do with songs the collection already has in another file.

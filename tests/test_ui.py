@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QCoreApplication, QPointF, QSettings, Qt  # noqa: E402
 from PySide6.QtGui import QDragMoveEvent, QDropEvent  # noqa: E402
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu  # noqa: E402
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox  # noqa: E402
 
 from core import collection as col  # noqa: E402
 from core.database import connect  # noqa: E402
@@ -400,12 +400,14 @@ def test_volume_normalization_measures_in_background_and_applies(window):
 
 
 def test_dropping_what_is_already_there_changes_nothing(window, monkeypatch):
-    asked = []
+    asked, told = [], []
     monkeypatch.setattr(window, "_confirm_repeated", lambda *a: asked.append(a))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a: told.append(a[2])))
     almendra = album_id(window, "Almendra II")
     before = col.items(window.con, window.cid)
     assert not window._add_refs(window.cid, [("album", almendra)])   # already in through the artist
     assert col.items(window.con, window.cid) == before and not asked
+    assert told == ["El disco «Almendra II» ya está en «Rock».\nNo se agregó nada."]
     assert window.panel.glow_target == window.cid                     # flashed anyway
 
 
@@ -449,3 +451,28 @@ def test_drag_card_and_panel_glow_paint(window):
     window.panel.grab()
     window.panel._drag_ended()
     assert window.panel.glow_target is None and window.panel.glow == 0
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")
+def test_drag_ghost_follows_drags_inside_the_window(window):
+    from PySide6.QtCore import QEvent, QPoint
+    from ui.widgets import drag_card, encode_items
+    from PySide6.QtGui import QDragEnterEvent
+    window.show()
+    ghost = window.drag_ghost
+    ghost.start(drag_card(None, "Tema", "Tema", 1))
+    mime = encode_items([("track", 1)])
+    viewport = window.panel.viewport()
+    QApplication.sendEvent(viewport, QDragEnterEvent(QPoint(10, 20), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier))
+    assert ghost.label.isVisible()
+    assert ghost.label.pos() == viewport.mapTo(window, QPoint(10, 20))
+    ghost.stop()
+    assert not ghost.label.isVisible()
+
+
+def test_toast_shows_and_fades(window):
+    window.show()
+    window.toast.SHOW_MS = 50
+    window.toast.show_text("3 temas agregados a «Rock»")
+    assert window.toast.isVisible()
+    assert wait_for(lambda: not window.toast.isVisible(), timeout=3)

@@ -18,6 +18,8 @@ QLabel#title {{ font-size: 22px; font-weight: bold; }}
 QLabel#subtitle {{ color: {MUTED}; font-size: 13px; }}
 QLabel#sync_status {{ color: {MUTED}; font-size: 11px; padding: 0 4px; }}
 QLabel#help {{ color: {MUTED}; font-size: 11px; }}
+QLabel#toast {{ background: #26262D; color: {TEXT}; border: 1px solid {ORANGE}; border-radius: 8px;
+               padding: 9px 16px; font-size: 13px; }}
 QDialog QCheckBox {{ color: {TEXT}; padding: 2px 0; }}
 QLabel#section {{ color: #6E6A62; font-size: 11px; font-weight: bold; padding: 14px 10px 4px 10px; }}
 QPushButton#back {{ background: transparent; color: {MUTED}; padding: 2px 0; text-align: left; }}
