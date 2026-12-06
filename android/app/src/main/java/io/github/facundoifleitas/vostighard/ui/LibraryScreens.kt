@@ -1,0 +1,247 @@
+package io.github.facundoifleitas.vostighard.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.facundoifleitas.vostighard.data.Album
+import io.github.facundoifleitas.vostighard.data.AlbumDetail
+import io.github.facundoifleitas.vostighard.data.Artist
+import io.github.facundoifleitas.vostighard.data.Folder
+
+private val TILE = 140.dp
+
+@Composable
+private fun Grid(content: androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit) {
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(TILE),
+        contentPadding = PaddingValues(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize(),
+        content = content,
+    )
+}
+
+@Composable
+private fun Tile(label: String, detail: String? = null, onClick: () -> Unit, picture: @Composable () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f)) { picture() }
+        Text(
+            label, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        )
+        if (detail != null) {
+            Text(detail, color = Muted, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun ArtistTile(artist: Artist, onClick: () -> Unit) {
+    val api = LocalApi.current
+    Tile(artist.name, onClick = onClick) {
+        Cover(api.cover("artist", artist.id), artist.name, Modifier.fillMaxSize())
+    }
+}
+
+/** Like the desktop: the first four artists' pictures on a rounded tile. */
+@Composable
+private fun FolderTile(folder: Folder, members: List<Artist>, onClick: () -> Unit) {
+    val api = LocalApi.current
+    Tile(folder.name, plural(members.size, "artista", "artistas"), onClick) {
+        Column(
+            Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)).background(Raised).padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (row in 0 until 2) {
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (column in 0 until 2) {
+                        val artist = members.getOrNull(row * 2 + column)
+                        Box(Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(4.dp)).background(Panel)) {
+                            if (artist != null) {
+                                Cover(api.cover("artist", artist.id, 160), artist.name, Modifier.fillMaxSize(), 4.dp, showName = false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LibraryScreen(onFolder: (Folder) -> Unit, onArtist: (Long) -> Unit, onUnpair: () -> Unit) {
+    val api = LocalApi.current
+    Loaded(Unit, { api.library() }) { library ->
+        val loose = library.artists.filter { it.folderId == null }
+        Grid {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                ScreenHeader("Artistas", plural(library.artists.size, "artista", "artistas")) { UnpairMenu(onUnpair) }
+            }
+            items(library.folders, key = { "folder-${it.id}" }) { folder ->
+                FolderTile(folder, library.artists.filter { it.folderId == folder.id }) { onFolder(folder) }
+            }
+            items(loose, key = { "artist-${it.id}" }) { artist -> ArtistTile(artist) { onArtist(artist.id) } }
+        }
+    }
+}
+
+@Composable
+private fun UnpairMenu(onUnpair: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { Icon(Glyphs.More, contentDescription = "Más opciones") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("Desvincular este celular") }, onClick = { open = false; confirm = true })
+        }
+    }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("Desvincular") },
+            text = { Text("El celular deja de poder conectarse a la PC hasta que escanees un código nuevo. Para que la clave deje de servir también en la PC, borrala allá con python -m server revoke.") },
+            confirmButton = { TextButton(onClick = { confirm = false; onUnpair() }) { Text("Desvincular") } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
+        )
+    }
+}
+
+@Composable
+fun FolderScreen(folderId: Long, name: String, onBack: () -> Unit, onArtist: (Long) -> Unit) {
+    val api = LocalApi.current
+    Loaded(folderId, { api.library().artists.filter { it.folderId == folderId } }) { members ->
+        Grid {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                ScreenHeader(name, plural(members.size, "artista", "artistas"), onBack)
+            }
+            items(members, key = { it.id }) { artist -> ArtistTile(artist) { onArtist(artist.id) } }
+        }
+    }
+}
+
+@Composable
+fun ArtistScreen(artistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit) {
+    val api = LocalApi.current
+    Loaded(artistId, { api.artist(artistId) }) { artist ->
+        Grid {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    ScreenHeader(artist.name, onBack = onBack)
+                    Row(Modifier.padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Cover(api.cover("artist", artist.id), artist.name, Modifier.size(120.dp))
+                        Spacer(Modifier.width(16.dp))
+                        Text(plural(artist.albums.size, "álbum", "álbumes"), color = Muted)
+                    }
+                }
+            }
+            items(artist.albums, key = { it.id }) { album -> AlbumTile(album) { onAlbum(album.id) } }
+        }
+    }
+}
+
+@Composable
+private fun AlbumTile(album: Album, onClick: () -> Unit) {
+    val api = LocalApi.current
+    Tile(album.title, album.year?.toString(), onClick) {
+        Cover(api.cover("album", album.id), album.title, Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+fun AlbumScreen(albumId: Long, player: PlayerState?, onBack: () -> Unit, onArtist: (Long) -> Unit) {
+    val api = LocalApi.current
+    Loaded(albumId, { api.album(albumId) }) { album ->
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
+            item { AlbumHeader(album, player, onBack, onArtist) }
+            itemsIndexed(album.tracks, key = { _, t -> t.id }) { index, track ->
+                val playing = player?.mediaId == track.id.toString()
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable(enabled = player != null) { player?.play(api, album.tracks, index) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("${index + 1}", color = if (playing) Orange else Muted, modifier = Modifier.width(32.dp))
+                    Text(
+                        track.title, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        color = if (playing) Orange else TextColor,
+                        fontWeight = if (playing) FontWeight.Bold else FontWeight.Normal,
+                    )
+                    Text(formatDuration(track.duration), color = Muted, modifier = Modifier.padding(start = 12.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlbumHeader(album: AlbumDetail, player: PlayerState?, onBack: () -> Unit, onArtist: (Long) -> Unit) {
+    val api = LocalApi.current
+    Column {
+        ScreenHeader(album.title, onBack = onBack)
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Cover(api.cover("album", album.id, 640), album.title, Modifier.size(150.dp))
+            Spacer(Modifier.width(16.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    album.artist, color = LinkColor, style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.clickable { onArtist(album.artistId) },
+                )
+                val total = album.tracks.sumOf { it.duration ?: 0.0 }
+                Text(
+                    listOfNotNull(album.year?.toString(), plural(album.tracks.size, "tema", "temas"), formatDuration(total))
+                        .filter { it.isNotEmpty() }.joinToString(" · "),
+                    color = Muted, style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(4.dp))
+                Button(enabled = player != null && album.tracks.isNotEmpty(), onClick = { player?.play(api, album.tracks, 0) }) {
+                    Icon(Glyphs.Play, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Reproducir")
+                }
+            }
+        }
+    }
+}

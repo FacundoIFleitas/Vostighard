@@ -1,0 +1,41 @@
+package io.github.facundoifleitas.vostighard.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
+
+private fun glyph(name: String, draw: PathBuilder.() -> Unit): ImageVector =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+        .apply { path(fill = SolidColor(Color.Black), pathBuilder = draw) }
+        .build()
+
+private fun PathBuilder.dot(x: Float, y: Float) {
+    moveTo(x, y - 2f)
+    arcToRelative(2f, 2f, 0f, true, true, 0f, 4f)
+    arcToRelative(2f, 2f, 0f, true, true, 0f, -4f)
+    close()
+}
+
+object Glyphs {
+    val Play = glyph("play") { moveTo(8f, 5f); lineTo(19f, 12f); lineTo(8f, 19f); close() }
+    val Pause = glyph("pause") {
+        moveTo(6f, 5f); lineTo(10f, 5f); lineTo(10f, 19f); lineTo(6f, 19f); close()
+        moveTo(14f, 5f); lineTo(18f, 5f); lineTo(18f, 19f); lineTo(14f, 19f); close()
+    }
+    val Next = glyph("next") {
+        moveTo(6f, 6f); lineTo(14.5f, 12f); lineTo(6f, 18f); close()
+        moveTo(16f, 6f); lineTo(18f, 6f); lineTo(18f, 18f); lineTo(16f, 18f); close()
+    }
+    val Previous = glyph("previous") {
+        moveTo(18f, 6f); lineTo(9.5f, 12f); lineTo(18f, 18f); close()
+        moveTo(6f, 6f); lineTo(8f, 6f); lineTo(8f, 18f); lineTo(6f, 18f); close()
+    }
+    val Back = glyph("back") {
+        moveTo(20f, 11f); lineTo(7.83f, 11f); lineTo(13.42f, 5.41f); lineTo(12f, 4f)
+        lineTo(4f, 12f); lineTo(12f, 20f); lineTo(13.41f, 18.59f); lineTo(7.83f, 13f); lineTo(20f, 13f); close()
+    }
+    val More = glyph("more") { dot(12f, 6f); dot(12f, 12f); dot(12f, 18f) }
+}

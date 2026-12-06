@@ -125,6 +125,14 @@ Un tema cuenta como **escuchado** si sonó 30 segundos, o la mitad si es más co
 | Botones laterales del mouse, Alt+← / Alt+→ | Página anterior / siguiente |
 | Teclas multimedia | Reproducir, pausa, anterior, siguiente |
 
+## En el celular (en desarrollo)
+
+Hay una app de Android, en la carpeta `android/`, para escuchar la música de la PC desde el celular en cualquier lugar con internet, a través de [Tailscale](https://tailscale.com) (una red privada entre tus dispositivos: nada queda publicado en internet). Por ahora se instala desde Android Studio. Pasos:
+
+1. Instalá Tailscale en la PC y en el celular, con la misma cuenta, y activá en su consola **MagicDNS** y **HTTPS Certificates**.
+2. En la PC: `.venv/bin/python -m tools.install_server` deja el servidor andando y publicado en tu red.
+3. `.venv/bin/python -m server pair "Celular"` muestra un código QR: escanealo desde la app. Con `python -m server devices` y `revoke N` ves y desvinculás dispositivos.
+
 ## Calidad de sonido
 
 - **Gapless**: los discos en vivo o conceptuales suenan sin cortes entre temas.

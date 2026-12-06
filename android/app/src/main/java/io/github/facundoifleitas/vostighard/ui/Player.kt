@@ -1,0 +1,226 @@
+package io.github.facundoifleitas.vostighard.ui
+
+import android.content.ComponentName
+import androidx.core.net.toUri
+import android.os.Bundle
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import io.github.facundoifleitas.vostighard.data.Api
+import io.github.facundoifleitas.vostighard.data.Track
+import io.github.facundoifleitas.vostighard.playback.PlaybackService
+import kotlinx.coroutines.delay
+
+/** What the playback service is doing, as Compose state. */
+class PlayerState(val controller: MediaController) : Player.Listener {
+    var mediaId by mutableStateOf<String?>(null)
+    var title by mutableStateOf("")
+    var artist by mutableStateOf("")
+    var album by mutableStateOf("")
+    var artwork by mutableStateOf<String?>(null)
+    var format by mutableStateOf("")
+    var isPlaying by mutableStateOf(false)
+    var hasMedia by mutableStateOf(false)
+
+    init {
+        controller.addListener(this)
+        refresh()
+    }
+
+    override fun onEvents(player: Player, events: Player.Events) = refresh()
+
+    private fun refresh() {
+        val m = controller.mediaMetadata
+        mediaId = controller.currentMediaItem?.mediaId
+        title = m.title?.toString().orEmpty()
+        artist = m.artist?.toString().orEmpty()
+        album = m.albumTitle?.toString().orEmpty()
+        artwork = m.artworkUri?.toString()
+        format = m.extras?.getString(FORMAT).orEmpty()
+        isPlaying = controller.isPlaying
+        hasMedia = controller.mediaItemCount > 0
+    }
+
+    fun play(api: Api, tracks: List<Track>, index: Int) {
+        controller.setMediaItems(tracks.map { it.toMediaItem(api) }, index, 0)
+        controller.prepare()
+        controller.play()
+    }
+
+    @OptIn(UnstableApi::class)
+    fun toggle() {
+        Util.handlePlayPauseButtonAction(controller)
+    }
+
+    fun stop() {
+        controller.stop()
+        controller.clearMediaItems()
+    }
+
+    fun release() = controller.removeListener(this)
+
+    companion object {
+        const val FORMAT = "format"
+    }
+}
+
+private fun Track.toMediaItem(api: Api): MediaItem {
+    val uri = api.stream(id).toUri()
+    return MediaItem.Builder()
+        .setMediaId(id.toString())
+        .setUri(uri)
+        .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setArtist(artist)
+                .setAlbumTitle(album)
+                .setArtworkUri(api.cover("album", albumId, 640).toUri())
+                .setExtras(Bundle().apply { putString(PlayerState.FORMAT, format.uppercase()) })
+                .build()
+        )
+        .build()
+}
+
+/** Connects to the playback service while the screen exists. */
+@Composable
+fun rememberPlayerState(): PlayerState? {
+    val context = LocalContext.current
+    var state by remember { mutableStateOf<PlayerState?>(null) }
+    DisposableEffect(Unit) {
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+        future.addListener({ state = PlayerState(future.get()) }, ContextCompat.getMainExecutor(context))
+        onDispose {
+            state?.release()
+            state = null
+            MediaController.releaseFuture(future)
+        }
+    }
+    return state
+}
+
+@Composable
+fun MiniPlayer(player: PlayerState, onOpen: () -> Unit) {
+    if (!player.hasMedia) return
+    Row(
+        Modifier.fillMaxWidth().background(Panel).clickable(onClick = onOpen).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Cover(player.artwork, player.album, Modifier.size(48.dp), 4.dp, showName = false)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(player.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(player.artist, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        }
+        IconButton(onClick = player::toggle) {
+            Icon(if (player.isPlaying) Glyphs.Pause else Glyphs.Play, contentDescription = if (player.isPlaying) "Pausa" else "Reproducir")
+        }
+        IconButton(onClick = { player.controller.seekToNext() }) { Icon(Glyphs.Next, contentDescription = "Siguiente") }
+    }
+}
+
+@Composable
+fun NowPlayingScreen(player: PlayerState?, onBack: () -> Unit) {
+    if (player == null) return
+    var position by remember { mutableLongStateOf(0L) }
+    var duration by remember { mutableLongStateOf(0L) }
+    var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(player) {
+        while (true) {
+            position = player.controller.currentPosition
+            duration = player.controller.duration.coerceAtLeast(0L)
+            delay(500)
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader("Sonando", onBack = onBack)
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Cover(player.artwork, player.album, Modifier.fillMaxWidth().aspectRatio(1f), 8.dp, showName = false)
+            Spacer(Modifier.height(6.dp))
+            Text(player.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(listOf(player.artist, player.album).filter { it.isNotEmpty() }.joinToString(" — "),
+                color = Muted, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (player.format.isNotEmpty()) {
+                Text(player.format, color = Orange, style = MaterialTheme.typography.labelMedium)
+            }
+            Slider(
+                value = if (dragging) dragValue else if (duration > 0) position.toFloat() / duration else 0f,
+                onValueChange = { dragging = true; dragValue = it },
+                onValueChangeFinished = {
+                    player.controller.seekTo((dragValue * duration).toLong())
+                    dragging = false
+                },
+                colors = SliderDefaults.colors(thumbColor = Orange, activeTrackColor = Orange, inactiveTrackColor = Raised),
+            )
+            Row(Modifier.fillMaxWidth()) {
+                Text(formatDuration((if (dragging) dragValue * duration else position.toFloat()) / 1000.0), color = Muted, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.weight(1f))
+                Text(formatDuration(duration / 1000.0), color = Muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                IconButton(onClick = { player.controller.seekToPrevious() }, modifier = Modifier.size(56.dp)) {
+                    Icon(Glyphs.Previous, contentDescription = "Anterior", modifier = Modifier.size(32.dp))
+                }
+                Box(
+                    Modifier.size(72.dp).clip(CircleShape).background(Orange).clickable(onClick = player::toggle),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(if (player.isPlaying) Glyphs.Pause else Glyphs.Play, contentDescription = if (player.isPlaying) "Pausa" else "Reproducir",
+                        tint = Background, modifier = Modifier.size(36.dp))
+                }
+                IconButton(onClick = { player.controller.seekToNext() }, modifier = Modifier.size(56.dp)) {
+                    Icon(Glyphs.Next, contentDescription = "Siguiente", modifier = Modifier.size(32.dp))
+                }
+            }
+            Spacer(Modifier.width(1.dp))
+        }
+    }
+}
