@@ -3,13 +3,15 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QPushButton, QVBoxLayout)
 
+from ui.phones_dialog import PhonesDialog
+
 
 def settings():
     return QSettings("Vostighard", "Vostighard")
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, parent, music_root, backup_dir, clear_covers):
+    def __init__(self, parent, music_root, backup_dir, clear_covers, con):
         super().__init__(parent)
         self.setWindowTitle("Configuración")
         self.setMinimumWidth(560)
@@ -61,6 +63,9 @@ class SettingsDialog(QDialog):
         clear.setToolTip("Si cambiaste una imagen y la app sigue mostrando la anterior")
         clear.clicked.connect(lambda: (clear_covers(), clear.setText("Caché borrada"), clear.setEnabled(False)))
         form.addRow("Portadas", clear)
+        phones = QPushButton("Vincular y administrar...")
+        phones.clicked.connect(lambda: PhonesDialog(self, con).exec())
+        form.addRow("Celulares", phones)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText("Guardar")

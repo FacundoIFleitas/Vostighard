@@ -6,23 +6,11 @@
   python -m server revoke N        unpair device number N
 """
 import argparse
-import json
-import subprocess
 import sys
 from datetime import datetime
 
 from core.database import connect, database_path
 from server import PORT, devices
-
-
-def tailscale_url():
-    """https://<this PC>.<tailnet>.ts.net, or None if Tailscale is not available."""
-    try:
-        out = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=10)
-        name = json.loads(out.stdout)["Self"]["DNSName"].rstrip(".")
-    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
-        return None
-    return f"https://{name}" if name else None
 
 
 def show_qr(text):
@@ -59,11 +47,11 @@ def main():
 
     con = connect(database_path())
     if args.command == "pair":
-        url = tailscale_url()
+        url = devices.tailscale_url()
         if url is None:
             sys.exit("No encuentro Tailscale en esta PC: instalalo y conectalo con 'sudo tailscale up'.")
         token = devices.pair(con, args.name)
-        payload = json.dumps({"url": url, "token": token})
+        payload = devices.pairing_code(url, token)
         print(f"Dispositivo «{args.name}» vinculado. Escaneá este código con la app de Vostighard:\n")
         show_qr(payload)
         print(f"\nServidor: {url}")

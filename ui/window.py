@@ -1612,8 +1612,9 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
     # ----- settings -----
 
     def _open_settings(self):
-        dialog = SettingsDialog(self, self.music_root, self.backup_dir, self._clear_covers)
+        dialog = SettingsDialog(self, self.music_root, self.backup_dir, self._clear_covers, self.con)
         if dialog.exec() != SettingsDialog.Accepted:
+            self._measure_loudness()   # a phone may have been paired
             return
         dialog.save()
         self._apply_normalization()

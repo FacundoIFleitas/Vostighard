@@ -748,3 +748,31 @@ def test_loudness_is_measured_for_a_paired_phone_even_with_normalization_off(win
     assert window.analyzer is not None
     assert wait_for(lambda: window.analyzer is None, timeout=30)
     assert window.con.execute("SELECT COUNT(*) FROM loudness").fetchone()[0] > 0
+
+
+def test_phones_dialog_pairs_with_a_qr_and_revokes(window, monkeypatch):
+    from PySide6.QtWidgets import QLabel
+    from server import devices
+    from ui import phones_dialog
+    from ui.phones_dialog import PhonesDialog
+    monkeypatch.setattr(devices, "tailscale_url", lambda: "https://pc.example.ts.net")
+    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Celular de prueba", True))
+    shown = []
+    monkeypatch.setattr(phones_dialog.QrDialog, "exec", lambda self: shown.append(self.findChildren(QLabel)))
+    dialog = PhonesDialog(window, window.con)
+    assert not dialog.revoke.isEnabled()
+    dialog._pair()
+    assert [d["name"] for d in devices.list_all(window.con)] == ["Celular de prueba"]
+    assert shown and any(label.pixmap() is not None and not label.pixmap().isNull() for label in shown[0])
+
+    dialog.list.setCurrentRow(0)
+    assert dialog.revoke.isEnabled()
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    dialog._revoke()
+    assert devices.list_all(window.con) == []
+
+
+def test_pairing_code_is_what_the_app_reads():
+    import json
+    from server import devices
+    assert json.loads(devices.pairing_code("https://pc.x.ts.net", "abc")) == {"url": "https://pc.x.ts.net", "token": "abc"}

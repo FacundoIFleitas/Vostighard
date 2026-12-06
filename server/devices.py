@@ -1,6 +1,8 @@
 """Paired devices. Only a hash of each token is stored."""
 import hashlib
+import json
 import secrets
+import subprocess
 import time
 
 
@@ -39,3 +41,18 @@ def revoke(con, device_id):
     deleted = con.execute("DELETE FROM devices WHERE id = ?", (device_id,)).rowcount
     con.commit()
     return bool(deleted)
+
+
+def tailscale_url():
+    """https://<this PC>.<tailnet>.ts.net, or None if Tailscale is not available."""
+    try:
+        out = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=10)
+        name = json.loads(out.stdout)["Self"]["DNSName"].rstrip(".")
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        return None
+    return f"https://{name}" if name else None
+
+
+def pairing_code(url, token):
+    """What the app's QR scanner expects."""
+    return json.dumps({"url": url, "token": token})
