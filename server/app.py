@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, Response
 from core import __version__
 from core import collection as col
 from core import folders as fo
+from core import loudness
 from core.database import connect
 from core.search import search
 from server import API_VERSION, devices
@@ -24,6 +25,12 @@ def _track(t):
             "album_id": t["album_id"], "album": t["album"], "year": t["year"],
             "artist_id": t["artist_id"], "artist": t["artist"],
             "format": Path(t["path"]).suffix.lstrip(".").lower()}
+
+
+def _playable(con, t):
+    """A track about to play, with its volume normalization gains in dB (None: not measured yet)."""
+    return {**_track(t), "track_gain": loudness.track_gain(con, t["id"]),
+            "album_gain": loudness.album_gain(con, t["album_id"])}
 
 
 def _album(a, artist=None):
@@ -61,13 +68,13 @@ def create_app(db_path, cover_cache=CACHE_DIR):
     app = FastAPI(title="Vostighard", docs_url=None, redoc_url=None, openapi_url=None)
     sessions = Sessions()
 
-    def playing(call):
+    def playing(con, call):
         """Run a session call; 404 if the device has no session (e.g. the server restarted)."""
         try:
             state = call()
             if state is not None:
-                state = {**state, "current": state["current"] and _track(state["current"]),
-                         "next": state["next"] and _track(state["next"])}
+                state = {**state, "current": state["current"] and _playable(con, state["current"]),
+                         "next": state["next"] and _playable(con, state["next"])}
             return state
         except KeyError:
             raise HTTPException(404, "No hay nada sonando")
@@ -163,28 +170,28 @@ def create_app(db_path, cover_cache=CACHE_DIR):
     def start(kind: str = Body(), id: int = Body(), mode: str = Body("decay"), track_id: int | None = Body(None),
               dev=Depends(device), con=Depends(db)):
         """Play a collection, album, artist or folder; the server keeps the order."""
-        return playing(lambda: sessions.start(con, dev["id"], kind, id, mode, track_id))
+        return playing(con, lambda: sessions.start(con, dev["id"], kind, id, mode, track_id))
 
     @api.get("/session")
-    def session_state(dev=Depends(device)):
-        return playing(lambda: sessions.get(dev["id"]).state())
+    def session_state(dev=Depends(device), con=Depends(db)):
+        return playing(con, lambda: sessions.get(dev["id"]).state())
 
     @api.post("/session/next")
-    def session_next(dev=Depends(device)):
-        return playing(lambda: sessions.next(dev["id"]))
+    def session_next(dev=Depends(device), con=Depends(db)):
+        return playing(con, lambda: sessions.next(dev["id"]))
 
     @api.post("/session/previous")
-    def session_previous(dev=Depends(device)):
-        return playing(lambda: sessions.previous(dev["id"]))
+    def session_previous(dev=Depends(device), con=Depends(db)):
+        return playing(con, lambda: sessions.previous(dev["id"]))
 
     @api.post("/session/mode")
     def session_mode(mode: str = Body(embed=True), dev=Depends(device), con=Depends(db)):
-        return playing(lambda: sessions.set_mode(con, dev["id"], mode))
+        return playing(con, lambda: sessions.set_mode(con, dev["id"], mode))
 
     @api.post("/session/queue")
     def session_queue(track_ids: list[int] = Body(max_length=5000), next: bool = Body(False),
                       dev=Depends(device), con=Depends(db)):
-        return playing(lambda: sessions.queue(con, dev["id"], track_ids, next))
+        return playing(con, lambda: sessions.queue(con, dev["id"], track_ids, next))
 
     @api.get("/session/queue")
     def session_queue_view(dev=Depends(device)):
@@ -196,16 +203,16 @@ def create_app(db_path, cover_cache=CACHE_DIR):
                 for item, state in rows]
 
     @api.post("/session/jump")
-    def session_jump(track_id: int = Body(embed=True), dev=Depends(device)):
-        return playing(lambda: sessions.jump(dev["id"], track_id))
+    def session_jump(track_id: int = Body(embed=True), dev=Depends(device), con=Depends(db)):
+        return playing(con, lambda: sessions.jump(dev["id"], track_id))
 
     @api.post("/session/dequeue")
-    def session_dequeue(track_id: int = Body(embed=True), dev=Depends(device)):
-        return playing(lambda: sessions.dequeue(dev["id"], track_id))
+    def session_dequeue(track_id: int = Body(embed=True), dev=Depends(device), con=Depends(db)):
+        return playing(con, lambda: sessions.dequeue(dev["id"], track_id))
 
     @api.post("/session/listened")
     def session_listened(track_id: int = Body(embed=True), dev=Depends(device), con=Depends(db)):
-        playing(lambda: sessions.listened(con, dev["id"], track_id))
+        playing(con, lambda: sessions.listened(con, dev["id"], track_id))
         return {"ok": True}
 
     app.include_router(api)

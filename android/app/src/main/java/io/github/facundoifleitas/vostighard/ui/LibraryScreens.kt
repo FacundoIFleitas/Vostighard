@@ -29,6 +29,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +50,7 @@ import io.github.facundoifleitas.vostighard.data.AlbumDetail
 import io.github.facundoifleitas.vostighard.data.Artist
 import io.github.facundoifleitas.vostighard.data.Folder
 import io.github.facundoifleitas.vostighard.data.Track
+import io.github.facundoifleitas.vostighard.playback.NORMALIZATION_MODES
 import io.github.facundoifleitas.vostighard.playback.Sequencer
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -124,7 +127,7 @@ fun LibraryScreen(onFolder: (Folder) -> Unit, onArtist: (Long) -> Unit, onSearch
             item(span = { GridItemSpan(maxLineSpan) }) {
                 ScreenHeader("Artistas", plural(library.artists.size, "artista", "artistas")) {
                     IconButton(onClick = onSearch) { Icon(Glyphs.Search, contentDescription = "Buscar") }
-                    UnpairMenu(onUnpair)
+                    LibraryMenu(onUnpair)
                 }
             }
             items(library.folders, key = { "folder-${it.id}" }) { folder ->
@@ -136,15 +139,18 @@ fun LibraryScreen(onFolder: (Folder) -> Unit, onArtist: (Long) -> Unit, onSearch
 }
 
 @Composable
-private fun UnpairMenu(onUnpair: () -> Unit) {
+private fun LibraryMenu(onUnpair: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
+    var normalization by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) { Icon(Glyphs.More, contentDescription = "Más opciones") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("Normalizar volumen") }, onClick = { open = false; normalization = true })
             DropdownMenuItem(text = { Text("Desvincular este celular") }, onClick = { open = false; confirm = true })
         }
     }
+    if (normalization) NormalizationDialog { normalization = false }
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
@@ -154,6 +160,38 @@ private fun UnpairMenu(onUnpair: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancelar") } },
         )
     }
+}
+
+@Composable
+private fun NormalizationDialog(onDismiss: () -> Unit) {
+    val app = app()
+    val mode by app.normalization.collectAsStateWithLifecycle()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Normalizar volumen") },
+        text = {
+            Column {
+                Text(
+                    "Iguala el volumen entre temas (por tema) o entre discos, respetando las diferencias dentro de cada uno (por álbum). Usa las mediciones que hizo la PC: actívala también allá, en Configuración, para que mida la biblioteca.",
+                    color = Muted,
+                )
+                Spacer(Modifier.height(8.dp))
+                for ((name, label) in NORMALIZATION_MODES) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { app.setNormalization(name) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = mode == name, onClick = { app.setNormalization(name) },
+                            colors = RadioButtonDefaults.colors(selectedColor = Orange),
+                        )
+                        Text(label)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Listo") } },
+    )
 }
 
 @Composable

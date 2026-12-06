@@ -43,6 +43,16 @@ class VostighardApp : Application(), SingletonImageLoader.Factory {
         getSharedPreferences("player", MODE_PRIVATE).edit { putString("mode", mode) }
     }
 
+    private val normalizationState by lazy {
+        MutableStateFlow(getSharedPreferences("player", MODE_PRIVATE).getString("normalization", "off") ?: "off")
+    }
+    val normalization: StateFlow<String> get() = normalizationState
+
+    fun setNormalization(mode: String) {
+        normalizationState.value = mode
+        getSharedPreferences("player", MODE_PRIVATE).edit { putString("normalization", mode) }
+    }
+
     private val noticeFlow = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val notices: SharedFlow<String> get() = noticeFlow
 

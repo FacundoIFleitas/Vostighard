@@ -22,7 +22,11 @@ fun Track.toMediaItem(api: Api): MediaItem {
                 .setAlbumTitle(album)
                 .setArtworkUri(api.cover("album", albumId, 640).toUri())
                 .setDurationMs(duration?.let { (it * 1000).toLong() })
-                .setExtras(Bundle().apply { putString(FORMAT_EXTRA, format.uppercase()) })
+                .setExtras(Bundle().apply {
+                    putString(FORMAT_EXTRA, format.uppercase())
+                    trackGain?.let { putDouble(TRACK_GAIN_EXTRA, it) }
+                    albumGain?.let { putDouble(ALBUM_GAIN_EXTRA, it) }
+                })
                 .build()
         )
         .build()

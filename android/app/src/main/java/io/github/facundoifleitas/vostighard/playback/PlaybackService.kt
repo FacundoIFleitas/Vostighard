@@ -22,6 +22,7 @@ import io.github.facundoifleitas.vostighard.MainActivity
 import io.github.facundoifleitas.vostighard.VostighardApp
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /** Plays in the background, with the notification, lock screen and headset controls. */
 @OptIn(UnstableApi::class)
@@ -34,7 +35,9 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         val app = application as VostighardApp
         val dataSource = OkHttpDataSource.Factory(app.http)
-        val player = ExoPlayer.Builder(this)
+        val gain = GainProcessor()
+        scope.launch { app.normalization.collect { gain.mode = it } }
+        val player = ExoPlayer.Builder(this, gainRenderers(this, gain))
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setAudioAttributes(
                 AudioAttributes.Builder()

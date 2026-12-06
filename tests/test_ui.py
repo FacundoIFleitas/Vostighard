@@ -736,3 +736,15 @@ def test_artist_menu_offers_folders_for_the_whole_selection(window):
     texts = [a.text() for a in actions]
     assert "Setentas" in texts and "Nueva carpeta..." in texts
     assert "Sacar de «Setentas»" in texts
+
+
+def test_loudness_is_measured_for_a_paired_phone_even_with_normalization_off(window):
+    from server import devices
+    QSettings("Vostighard", "Vostighard").setValue("normalization", "off")
+    window._measure_loudness()
+    assert window.analyzer is None
+    devices.pair(window.con, "Celular")
+    window._measure_loudness()
+    assert window.analyzer is not None
+    assert wait_for(lambda: window.analyzer is None, timeout=30)
+    assert window.con.execute("SELECT COUNT(*) FROM loudness").fetchone()[0] > 0

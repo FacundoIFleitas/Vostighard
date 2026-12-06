@@ -236,3 +236,15 @@ def test_queue_view_jump_and_dequeue(setup):
     assert state["current"]["id"] == boogie and state["queued"] == 0
     assert client.post("/api/v1/session/jump", json={"track_id": 9999}).status_code == 400
     assert TestClient(client.app).get("/api/v1/session/queue").status_code == 401
+
+
+def test_playing_tracks_carry_their_normalization_gains(setup):
+    from core import loudness
+    client, con, _ = setup
+    album = ids(con, "albums", "title", "Pappo's Blues Vol 1")
+    first, second = [r[0] for r in con.execute("SELECT id FROM tracks WHERE album_id = ? ORDER BY path", (album,))][:2]
+    loudness.save(con, first, -12.0, 0.5, None)
+    state = start(client, kind="album", id=album, mode="sequential")
+    assert state["current"]["track_gain"] == -6.0
+    assert state["current"]["album_gain"] == -6.0
+    assert state["next"]["id"] == second and state["next"]["track_gain"] is None

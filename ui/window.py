@@ -1643,9 +1643,12 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
     # ----- loudness -----
 
     def _measure_loudness(self):
-        """Measure what is missing, if normalization is on and nothing else is reading the disk."""
+        """Measure what is missing, if normalization is on (here, or maybe on a paired phone)
+        and nothing else is reading the disk."""
         settings = QSettings("Vostighard", "Vostighard")
-        if self.analyzer is not None or self.sync is not None or settings.value("normalization", "off") == "off":
+        wanted = (settings.value("normalization", "off") != "off"
+                  or self.con.execute("SELECT 1 FROM devices LIMIT 1").fetchone() is not None)
+        if self.analyzer is not None or self.sync is not None or not wanted:
             return
         self.analyzer = LoudnessAnalyzer(self.db_path)
         self.analyzer.progress.connect(self._loudness_progress)

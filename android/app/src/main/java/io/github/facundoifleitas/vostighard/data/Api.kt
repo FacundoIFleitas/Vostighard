@@ -67,6 +67,8 @@ data class Track(
     @SerialName("artist_id") val artistId: Long,
     val artist: String,
     val format: String = "",
+    @SerialName("track_gain") val trackGain: Double? = null,
+    @SerialName("album_gain") val albumGain: Double? = null,
 )
 
 @Serializable
