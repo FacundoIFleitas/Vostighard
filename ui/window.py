@@ -3,7 +3,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEventLoop, QPoint, QRect, QSettings, QSize, QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QEvent, QEventLoop, QPoint, QRect, QSettings, QSize, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QPolygon, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
@@ -22,6 +22,7 @@ from ui.cover_loader import COVER_CACHE, CoverLoader, resolve_album, resolve_art
 from ui.icons import icon
 from player.analyzer import LoudnessAnalyzer
 from ui.library_sync import LibrarySync
+from ui.history import History
 from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
 from ui.settings_dialog import SettingsDialog
@@ -291,9 +292,16 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.engine.listened.connect(self._on_listened)
         self.engine.stopped.connect(self._highlight_playing)
 
+        self.history = History()
+        self.navigating = False
+        QShortcut(QKeySequence("Alt+Left"), self, activated=self.go_back)
+        QShortcut(QKeySequence("Alt+Right"), self, activated=self.go_forward)
+        QApplication.instance().installEventFilter(self)
+
         self._refresh_panel(LIBRARY)
         self._show_library()
         self._restore_session()
+        self.history.back.clear()   # nothing to go back to when the app opens
 
     def _grid(self, kind):
         return DragGrid(kind, QSize(COVER_SIZE, COVER_SIZE), QSize(COVER_SIZE + 28, COVER_SIZE + 52))
@@ -504,6 +512,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         before = len(col.tracks(self.con, cid))
         for kind, item_id in refs:
             col.add(self.con, cid, kind, item_id)
+            col.include_inside(self.con, cid, kind, item_id)
         col.absorb(self.con, cid, refs)
         for t in leave_out:
             col.take_out(self.con, cid, "track", t["id"])
@@ -514,7 +523,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         if added:
             self.toast.show_text(f"{plural(added, 'tema agregado', 'temas agregados')} a «{name}»")
         else:
-            self.toast.show_text(f"Agregado a «{name}» por separado (los temas ya estaban)")
+            self.toast.show_text(f"Agregado a «{name}» (los temas ya estaban)")
         return True
 
     def _pause(self, ms):
@@ -537,14 +546,13 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         what = self._ref_name(*refs[0]) if len(refs) == 1 else "Lo que arrastraste"
         if len(already) == len(adding) and not same_name:
             if all(col.is_direct(self.con, cid, *r) for r in refs):
-                box.setIcon(QMessageBox.Information)
-                box.setText(f"{what} ya está en «{name}».")
-                box.addButton("Aceptar", QMessageBox.AcceptRole)
-                box.exec()
-                return None
-            box.setText(f"{what} ya está en «{name}» (dentro de otro artista o disco). ¿Agregarlo igual?")
-            box.setInformativeText("Agregado por separado, sigue en la colección aunque después quites lo "
-                                   "que lo contiene. No suena dos veces.")
+                box.setText(f"{what} ya está en «{name}». ¿Agregarlo igual?")
+                box.setInformativeText("Ya estaba agregado tal cual, así que la colección queda igual: "
+                                       "un tema nunca suena dos veces.")
+            else:
+                box.setText(f"{what} ya está en «{name}» (dentro de otro artista o disco). ¿Agregarlo igual?")
+                box.setInformativeText("Agregado por separado, sigue en la colección aunque después quites lo "
+                                       "que lo contiene. No suena dos veces.")
             again = box.addButton("Agregar igual", QMessageBox.AcceptRole)
             cancel = box.addButton("Cancelar", QMessageBox.RejectRole)
             box.setDefaultButton(cancel)
@@ -585,6 +593,77 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             return "skip"
         return None
 
+    # ----- back / forward -----
+
+    def _visit(self, *location, replace=False):
+        if not self.navigating:
+            self.history.visit(location, replace)
+
+    def go_back(self):
+        self._navigate(self.history.go_back)
+
+    def go_forward(self):
+        self._navigate(self.history.go_forward)
+
+    def _navigate(self, step):
+        while (location := step()) is not None:
+            if self._open(location):
+                return
+            self.history.drop_current()   # deleted since: skip it
+
+    def _open(self, location):
+        """Show a location from the history; False if it no longer exists."""
+        kind, *args = location
+        self.navigating = True
+        try:
+            if kind in ("library", "artist", "album") and self.search_box.text():
+                self.search_box.blockSignals(True)
+                self.search_box.clear()
+                self.search_box.blockSignals(False)
+            if kind == "library":
+                self._select_panel(LIBRARY)
+                self._show_library()
+            elif kind == "artist":
+                if col.artist(self.con, args[0]) is None:
+                    return False
+                self._go_to_artist(args[0])
+            elif kind == "album":
+                if col.album(self.con, args[0]) is None:
+                    return False
+                self._go_to_album(args[0])
+            elif kind == "most_played":
+                self._select_panel(MOST_PLAYED)
+                self._show_most_played()
+            elif kind == "collection":
+                if args[0] not in {c["id"] for c in col.list_all(self.con)}:
+                    return False
+                self._select_panel(args[0])
+                self._show_collection(args[0])
+            elif kind == "search":
+                self.search_box.blockSignals(True)
+                self.search_box.setText(args[0])
+                self.search_box.blockSignals(False)
+                self._run_search()
+            return True
+        finally:
+            self.navigating = False
+
+    def _select_panel(self, panel_id):
+        self.panel.blockSignals(True)
+        for i in range(self.panel.count()):
+            if self.panel.item(i).data(Qt.UserRole) == panel_id:
+                self.panel.setCurrentRow(i)
+        self.panel.blockSignals(False)
+
+    def eventFilter(self, obj, e):
+        """The mouse's side buttons go back and forward, anywhere in the window."""
+        if (e.type() in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick)
+                and e.button() in (Qt.BackButton, Qt.ForwardButton)
+                and isinstance(obj, QWidget) and obj.window() is self):
+            self.go_back() if e.button() == Qt.BackButton else self.go_forward()
+            return True
+        return False
+
     # ----- library views -----
 
     def _show_library(self):
@@ -598,6 +677,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             plural(tracks, "tema", "temas"), format_duration(seconds)))
         self._fill_grid(self.artist_grid, artists, "artist", lambda row: row["name"], resolve_artist)
         self._set_page(PAGE_ARTISTS)
+        self._visit("library")
 
     def _go_to_artist(self, artist_id):
         artist = col.artist(self.con, artist_id)
@@ -612,6 +692,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self._fill_grid(self.album_grid, albums, "album",
                         lambda row: album_label(row["title"], row["year"]), resolve_album)
         self._set_page(PAGE_ALBUMS)
+        self._visit("artist", artist_id)
 
     def _show_album(self, album_id):
         album = col.album(self.con, album_id)
@@ -627,6 +708,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self._header_cover(self.album_header, f"album:{album_id}", lambda: resolve_album(album),
                            lambda: self.header_album_id == album_id, album["path"])
         self._show_tracks(tracks, lambda: self._set_page(PAGE_ALBUMS), one_album=True)
+        self._visit("album", album_id)
 
     def _show_most_played(self):
         self.current_collection = None
@@ -638,6 +720,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.album_header.cover.hide()
         self.album_header.back.hide()
         self._show_tracks(rows, None, one_album=False)
+        self._visit("most_played")
 
     def _go_to_album(self, album_id):
         self._go_to_artist(col.album(self.con, album_id)["artist_id"])
@@ -776,6 +859,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             return
         artists, albums, tracks = search(self.con, query)
         self.result_tracks = list(tracks)
+        current = self.history.current
+        self._visit("search", query, replace=current is not None and current[0] == "search")
         self.current_collection = None
         self._select_library_row()
         found = len(artists) + len(albums) + len(tracks)
@@ -840,6 +925,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
     def _show_collection(self, cid, keep_state=False):
         state = self._tree_state() if keep_state else None
         self.current_collection = cid
+        if not keep_state:
+            self._visit("collection", cid)
         self.collection_header.set_text(col.name_of(self.con, cid), tracks_summary(col.tracks(self.con, cid)))
 
         artists, albums, tracks = col.items(self.con, cid)

@@ -108,6 +108,8 @@ Un tema cuenta como **escuchado** si sonó 30 segundos, o la mitad si es más co
 
 **Más escuchados.** En el panel izquierdo; la columna **Escuchas** de cada disco muestra cuántas veces sonó cada tema (pasando el mouse, cuándo fue la última).
 
+**Atrás y adelante.** Los botones laterales del mouse (o Alt+← y Alt+→) recorren las páginas que visitaste, como en un navegador: artistas, discos, colecciones, búsquedas y Más escuchados.
+
 **Al cerrar** se recuerdan el modo, la colección abierta y el tema que sonaba: al abrir queda cargado en pausa, en el mismo segundo.
 
 ### Atajos
@@ -118,6 +120,7 @@ Un tema cuenta como **escuchado** si sonó 30 segundos, o la mitad si es más co
 | Ctrl+F | Buscar |
 | Esc | Limpiar la búsqueda |
 | Ctrl+, | Configuración |
+| Botones laterales del mouse, Alt+← / Alt+→ | Página anterior / siguiente |
 | Teclas multimedia | Reproducir, pausa, anterior, siguiente |
 
 ## Calidad de sonido

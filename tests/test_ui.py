@@ -9,7 +9,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QPointF, QSettings, Qt  # noqa: E402
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, QSettings, Qt  # noqa: E402
 from PySide6.QtGui import QDragMoveEvent, QDropEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox  # noqa: E402
 
@@ -503,3 +503,61 @@ def test_toast_shows_and_fades(window):
     window.toast.show_text("3 temas agregados a «Rock»")
     assert window.toast.isVisible()
     assert wait_for(lambda: not window.toast.isVisible(), timeout=3)
+
+
+def test_back_and_forward_through_pages(window):
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QMouseEvent
+    window._show_library()
+    almendra = artist_id(window, "Almendra")
+    window._go_to_artist(almendra)
+    window._show_album(album_id(window, "Almendra II"))
+    window._select_panel(window.cid)
+    window._show_collection(window.cid)
+
+    window.go_back()
+    assert window.pages.currentIndex() == ui.window.PAGE_TRACKS and window.header_album_id == album_id(window, "Almendra II")
+    window.go_back()
+    assert window.pages.currentIndex() == ui.window.PAGE_ALBUMS and window.header_artist_id == almendra
+    assert window._panel_id() == ui.window.LIBRARY
+
+    # the mouse's back button, pressed over any widget of the window
+    window.show()
+    target = window.album_grid.viewport()
+    press = QMouseEvent(QEvent.MouseButtonPress, QPointF(5, 5), QPointF(target.mapToGlobal(QPoint(5, 5))),
+                        Qt.BackButton, Qt.BackButton, Qt.NoModifier)
+    QApplication.sendEvent(target, press)
+    assert window.pages.currentIndex() == ui.window.PAGE_ARTISTS
+
+    window.go_forward()
+    window.go_forward()
+    window.go_forward()
+    assert window.pages.currentIndex() == ui.window.PAGE_COLLECTION and window._panel_id() == window.cid
+
+    window.go_back()
+    window._show_most_played()                     # a new page clears what was ahead
+    window.go_forward()
+    assert window.history.current == ("most_played",)
+
+
+def test_history_skips_what_was_deleted(window):
+    other = col.create(window.con, "Borrar")
+    window._refresh_panel(ui.window.LIBRARY)
+    window._show_library()
+    window._show_collection(other)
+    window._show_collection(window.cid)
+    col.delete(window.con, other)
+    window.go_back()
+    assert window.history.current == ("library",)
+
+
+def test_search_steps_are_one_history_entry(window):
+    window._show_library()
+    for text in ("al", "alm", "almendra"):
+        window.search_box.setText(text)
+        window._run_search()
+    window._go_to_artist(artist_id(window, "Almendra"))
+    window.go_back()
+    assert window.history.current == ("search", "almendra") and window.search_box.text() == "almendra"
+    window.go_back()
+    assert window.history.current == ("library",) and window.search_box.text() == ""

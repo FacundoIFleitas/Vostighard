@@ -56,6 +56,11 @@ def remove(con, collection_id, kind, item_id):
         "DELETE FROM collection_items WHERE collection_id = ? AND kind = ? AND item_id = ?",
         (collection_id, kind, item_id),
     )
+    include_inside(con, collection_id, kind, item_id)
+
+
+def include_inside(con, collection_id, kind, item_id):
+    """Forget the exclusions made inside an artist or album."""
     if kind == "artist":
         albums = "SELECT id FROM albums WHERE artist_id = :i"
     elif kind == "album":
