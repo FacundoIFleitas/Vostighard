@@ -257,3 +257,50 @@ def overlap(con, collection_id, refs):
     same_name = [(t, by_name[key]) for t in adding
                  if t["id"] not in ids and (key := (t["artist_id"], title_key(t["title"]))) in by_name]
     return adding, already, same_name
+
+
+def missing_refs(con, collection_id, refs):
+    """The fewest refs that add only what the collection doesn't have yet: an artist with
+    an album already in becomes its other albums, an album with some tracks in becomes
+    its missing tracks."""
+    inside = {t["id"] for t in tracks(con, collection_id)}
+
+    def album_refs(album_id):
+        album_tracks = tracks_of_album(con, album_id)
+        missing = [t for t in album_tracks if t["id"] not in inside]
+        if len(missing) == len(album_tracks):
+            return [("album", album_id)]
+        return [("track", t["id"]) for t in missing]
+
+    out = []
+    for kind, item_id in refs:
+        if kind == "artist":
+            parts = [r for a in albums_of_artist(con, item_id) for r in album_refs(a["id"])]
+            whole = all(k == "album" for k, _ in parts) and len(parts) == len(albums_of_artist(con, item_id))
+            out += [("artist", item_id)] if whole else parts
+        elif kind == "album":
+            out += album_refs(item_id)
+        elif item_id not in inside:
+            out.append((kind, item_id))
+    return list(dict.fromkeys(out))
+
+
+def is_direct(con, collection_id, kind, item_id):
+    return con.execute("SELECT 1 FROM collection_items WHERE collection_id = ? AND kind = ? AND item_id = ?",
+                       (collection_id, kind, item_id)).fetchone() is not None
+
+
+def absorb(con, collection_id, refs):
+    """Drop the items added on their own that are now inside an added artist or album,
+    so the collection shows them once."""
+    for kind, item_id in refs:
+        if kind == "artist":
+            con.execute(
+                "DELETE FROM collection_items WHERE collection_id = :c AND ("
+                "(kind = 'album' AND item_id IN (SELECT id FROM albums WHERE artist_id = :i)) OR "
+                "(kind = 'track' AND item_id IN (SELECT t.id FROM tracks t JOIN albums al ON al.id = t.album_id "
+                "WHERE al.artist_id = :i)))", {"c": collection_id, "i": item_id})
+        elif kind == "album":
+            con.execute("DELETE FROM collection_items WHERE collection_id = ? AND kind = 'track' "
+                        "AND item_id IN (SELECT id FROM tracks WHERE album_id = ?)", (collection_id, item_id))
+    con.commit()

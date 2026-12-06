@@ -415,7 +415,9 @@ class PanelList(QListWidget):
             e.ignore()
             return
         e.acceptProposedAction()
-        self.items_dropped.emit(it.data(Qt.UserRole) if it is not None else None, refs)
+        target = it.data(Qt.UserRole) if it is not None else None
+        # after the drag has ended, so any question doesn't freeze the drag on screen
+        QTimer.singleShot(0, lambda: self.items_dropped.emit(target, refs))
 
     def paintEvent(self, e):
         super().paintEvent(e)

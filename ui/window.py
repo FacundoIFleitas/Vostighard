@@ -3,7 +3,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, QSettings, QSize, QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QEventLoop, QPoint, QRect, QSettings, QSize, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QPolygon, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
@@ -28,6 +28,7 @@ from ui.settings_dialog import SettingsDialog
 from ui.style import COVER_SIZE, EXCLUDED, HEADER_COVER, LINK, MUTED, ORANGE, STYLESHEET, format_duration
 from ui.widgets import DragGhost, DragGrid, DragTable, DragTree, PageHeader, PanelList, Toast, fade_in, link
 
+ASK_DELAY_MS = 350
 APP_ICON = Path(__file__).resolve().parent.parent / "assets" / "vostighard.svg"
 
 LIBRARY = 0   # panel row id of "Biblioteca"
@@ -478,41 +479,48 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self._add_refs(None if cid == "new" else cid, [(kind, item_id)])
 
     def _add_refs(self, cid, refs):
-        """Add [(kind, id)] to a collection (None = a new one), asking first if that would
-        repeat songs. Returns whether something was added."""
+        """Add [(kind, id)] to a collection (None = a new one). If some of it is already
+        there, or the collection has the same songs from another disco, asks first.
+        Returns whether something was added."""
         if cid is None:
             cid = self._new_collection()
             if cid is None:
                 return False
         name = col.name_of(self.con, cid)
         adding, already, same_name = col.overlap(self.con, cid, refs)
-        if adding and len(already) == len(adding):
+        leave_out = []
+        if already or same_name:
             self.panel.flash(cid)
-            self._already_there(name, refs)
-            return False
-        skip = []
-        if same_name:
-            skip = self._confirm_repeated(name, same_name)
-            if skip is None:
+            self._pause(ASK_DELAY_MS)   # let the drop animation end before the question
+            choice = self._confirm_repeated(cid, name, refs, adding, already, same_name)
+            if choice is None:
                 return False
+            if choice == "skip":
+                refs = col.missing_refs(self.con, cid, refs)
+                leave_out = [new for new, _ in same_name]
+                if not refs:
+                    self.toast.show_text(f"No se agregó nada: ya estaba todo en «{name}»")
+                    return False
+        before = len(col.tracks(self.con, cid))
         for kind, item_id in refs:
             col.add(self.con, cid, kind, item_id)
-        for t in skip:
+        col.absorb(self.con, cid, refs)
+        for t in leave_out:
             col.take_out(self.con, cid, "track", t["id"])
         self._refresh_panel(self._panel_id())
         self._collection_changed(cid)
         self.panel.flash(cid)
-        added = len(adding) - len(already) - len(skip)
-        text = f"{plural(added, 'tema agregado', 'temas agregados')} a «{name}»"
-        if already:
-            text += f" ({plural(len(already), 'ya estaba', 'ya estaban')})"
-        self.toast.show_text(text)
+        added = len(col.tracks(self.con, cid)) - before
+        if added:
+            self.toast.show_text(f"{plural(added, 'tema agregado', 'temas agregados')} a «{name}»")
+        else:
+            self.toast.show_text(f"Agregado a «{name}» por separado (los temas ya estaban)")
         return True
 
-    def _already_there(self, name, refs):
-        what = self._ref_name(*refs[0]) if len(refs) == 1 else "Todo lo que arrastraste"
-        QMessageBox.information(self, "Ya está en la colección",
-                                f"{what} ya está en «{name}».\nNo se agregó nada.")
+    def _pause(self, ms):
+        loop = QEventLoop()
+        QTimer.singleShot(ms, loop.quit)
+        loop.exec()
 
     def _ref_name(self, kind, item_id):
         if kind == "artist":
@@ -521,27 +529,60 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             return f"El disco «{col.album(self.con, item_id)['title']}»"
         return f"El tema «{col.track(self.con, item_id)['title']}»"
 
-    def _confirm_repeated(self, name, same_name):
-        """Asks what to do with songs the collection already has in another file.
-        Returns the new tracks to leave out ([] = add everything) or None to cancel."""
+    def _confirm_repeated(self, cid, name, refs, adding, already, same_name):
+        """Asks what to do when part of refs is already in the collection, or it has the
+        same songs from another disc. Returns "all", "skip" or None (cancel)."""
         shown = 6
-        lines = [f"• {new['title']} ({new['album']}): ya está la de «{old['album']}»"
-                 for new, old in same_name[:shown]]
+        box = QMessageBox(QMessageBox.Question, "Ya está en la colección", "", parent=self)
+        what = self._ref_name(*refs[0]) if len(refs) == 1 else "Lo que arrastraste"
+        if len(already) == len(adding) and not same_name:
+            if all(col.is_direct(self.con, cid, *r) for r in refs):
+                box.setIcon(QMessageBox.Information)
+                box.setText(f"{what} ya está en «{name}».")
+                box.addButton("Aceptar", QMessageBox.AcceptRole)
+                box.exec()
+                return None
+            box.setText(f"{what} ya está en «{name}» (dentro de otro artista o disco). ¿Agregarlo igual?")
+            box.setInformativeText("Agregado por separado, sigue en la colección aunque después quites lo "
+                                   "que lo contiene. No suena dos veces.")
+            again = box.addButton("Agregar igual", QMessageBox.AcceptRole)
+            cancel = box.addButton("Cancelar", QMessageBox.RejectRole)
+            box.setDefaultButton(cancel)
+            box.exec()
+            return "all" if box.clickedButton() is again else None
+
+        lines = []
+        if already:
+            box.setText(f"«{name}» ya tiene {len(already)} de los {plural(len(adding), 'tema', 'temas')} "
+                        "que querés agregar. ¿Agregar todo igualmente?")
+            by_album = {}
+            for t in already:
+                by_album.setdefault(t["album_id"], [t["album"], 0])[1] += 1
+            totals = {}
+            for t in adding:
+                totals[t["album_id"]] = totals.get(t["album_id"], 0) + 1
+            for album_id, (title, count) in list(by_album.items())[:shown]:
+                part = "" if count == totals[album_id] else f" ({count} de {totals[album_id]} temas)"
+                lines.append(f"• Ya está: {title}{part}")
+            if len(by_album) > shown:
+                lines.append(f"• y {len(by_album) - shown} discos más")
+        else:
+            box.setText(f"«{name}» ya tiene {plural(len(same_name), 'tema', 'temas')} con el mismo nombre, "
+                        "de otro disco. ¿Agregarlos igualmente?")
+        for new, old in same_name[:shown]:
+            lines.append(f"• Repetido: {new['title']} ({new['album']}), ya está la de «{old['album']}»")
         if len(same_name) > shown:
-            lines.append(f"• y {len(same_name) - shown} más")
-        box = QMessageBox(QMessageBox.Question, "Temas repetidos",
-                          f"«{name}» ya tiene {plural(len(same_name), 'tema', 'temas')} "
-                          "con el mismo nombre, de otro disco:", parent=self)
+            lines.append(f"• y {len(same_name) - shown} repetidos más")
         box.setInformativeText("\n".join(lines))
-        without = box.addButton("Agregar sin repetidos", QMessageBox.AcceptRole)
         everything = box.addButton("Agregar todo", QMessageBox.AcceptRole)
+        skip = box.addButton("Omitir los que ya están", QMessageBox.AcceptRole)
         box.addButton("Cancelar", QMessageBox.RejectRole)
-        box.setDefaultButton(without)
+        box.setDefaultButton(skip)
         box.exec()
-        if box.clickedButton() is without:
-            return [new for new, _ in same_name]
         if box.clickedButton() is everything:
-            return []
+            return "all"
+        if box.clickedButton() is skip:
+            return "skip"
         return None
 
     # ----- library views -----

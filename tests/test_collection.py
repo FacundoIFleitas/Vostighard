@@ -165,3 +165,27 @@ def test_overlap_finds_same_files_and_same_titles(con, tmp_path):
 def test_title_key_ignores_accents_case_punctuation_and_track_number():
     assert col.title_key("03 - Canción  para mi muerte!") == col.title_key("cancion para mi muerte")
     assert col.title_key("1999") == "1999"
+
+
+def test_missing_refs_and_absorb(con, library):
+    import_library(con, library)
+    cid = col.create(con, "A")
+    spinetta = id_of(con, "artists", "name", "Spinetta")
+    manana = id_of(con, "albums", "title", "Un mañana")
+    loose = id_of(con, "tracks", "title", "suelto")
+    tema_a = con.execute("SELECT id FROM tracks WHERE title LIKE '%Tema A'").fetchone()[0]
+    tema_b = con.execute("SELECT id FROM tracks WHERE title LIKE '%Tema B'").fetchone()[0]
+    assert col.missing_refs(con, cid, [("artist", spinetta)]) == [("artist", spinetta)]
+
+    col.add(con, cid, "track", tema_a)
+    refs = col.missing_refs(con, cid, [("artist", spinetta)])
+    assert ("track", tema_b) in refs
+    assert ("album", id_of(con, "albums", "title", "(sueltos)")) in refs and len(refs) == 2
+    assert col.missing_refs(con, cid, [("track", tema_a)]) == []
+
+    col.add(con, cid, "album", manana)
+    col.add(con, cid, "artist", spinetta)
+    col.absorb(con, cid, [("artist", spinetta)])
+    artists, albums, loose_tracks = col.items(con, cid)
+    assert [a["id"] for a in artists] == [spinetta] and not albums and not loose_tracks
+    assert col.is_direct(con, cid, "artist", spinetta) and not col.is_direct(con, cid, "track", loose)
