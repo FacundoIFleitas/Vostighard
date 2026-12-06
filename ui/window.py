@@ -1,5 +1,6 @@
 import sqlite3
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -27,11 +28,12 @@ from ui.history import History
 from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
 from ui.settings_dialog import SettingsDialog
-from ui.style import COVER_SIZE, EXCLUDED, HEADER_COVER, LINK, MUTED, ORANGE, STYLESHEET, TEXT, format_duration
+from ui.style import BACKGROUND, COVER_SIZE, EXCLUDED, HEADER_COVER, LINK, MUTED, ORANGE, STYLESHEET, TEXT, format_duration
 from ui.widgets import DragGhost, DragGrid, DragTable, DragTree, PageHeader, PanelList, Toast, fade_in, link
 
 ASK_DELAY_MS = 350
 TREE_FADE_MS = 600
+LEAVE_SECONDS = 20   # a removed or excluded row stays grey this long, then disappears
 APP_ICON = Path(__file__).resolve().parent.parent / "assets" / "vostighard.svg"
 
 LIBRARY = 0   # panel row id of "Biblioteca"
@@ -41,6 +43,7 @@ PLAYS_COLUMN = 5
 PAGE_ARTISTS, PAGE_ALBUMS, PAGE_TRACKS, PAGE_COLLECTION, PAGE_SEARCH = range(5)
 SEARCH_DELAY_MS = 250
 EXCLUDED_ROLE = Qt.UserRole + 1
+GHOST_ROLE = Qt.UserRole + 2   # (kind, id) of the removed top-level item a ghost row belongs to
 
 
 def album_label(title, year):
@@ -227,8 +230,15 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             lambda: self._play_collection(self.current_collection))
         self.collection_header.add_action("Cola", "queue").clicked.connect(
             lambda: self._enqueue("collection", self.current_collection, False))
+        self.btn_excluded = self.collection_header.add_action("Ver excluidos", "collection")
+        self.btn_excluded.setCheckable(True)
+        self.btn_excluded.toggled.connect(self._toggle_excluded)
         self.tree = DragTree()
         self.tree_fade = None
+        self.leaving = {}   # (collection id, kind, item id) -> (monotonic deadline, "removed" or "excluded")
+        self.leave_timer = QTimer(self)
+        self.leave_timer.setInterval(1000)
+        self.leave_timer.timeout.connect(self._leave_tick)
         self.tree.setHeaderLabels(["Título", "Artista", "Álbum", "Duración"])
         self.tree.setAlternatingRowColors(True)
         self.tree.setUniformRowHeights(True)
@@ -937,9 +947,32 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
 
         artists, albums, tracks = col.items(self.con, cid)
         excluded = col.exclusions(self.con, cid)
+        self.btn_excluded.setVisible(bool(excluded) or self.btn_excluded.isChecked())
+        self.btn_excluded.setText(f"Ocultar excluidos ({len(excluded)})" if self.btn_excluded.isChecked()
+                                  else f"Ver excluidos ({len(excluded)})")
         self.tree.clear()
         self.tree_track_items = {}
         self.highlighted_items = []
+
+        ghosts = {(kind, item_id) for (c, kind, item_id), (_, why) in self.leaving.items()
+                  if c == cid and why == "removed"}
+        present = ({("artist", a["id"]) for a in artists} | {("album", a["id"]) for a in albums}
+                   | {("track", t["id"]) for t in tracks})
+        ghosts -= present
+        artists = list(artists) + [col.artist(self.con, i) for k, i in ghosts if k == "artist"]
+        artists = [a for a in artists if a is not None]
+        artists.sort(key=lambda a: a["name"].casefold())
+        ghost_albums = []
+        for k, i in ghosts:
+            album = col.album(self.con, i) if k == "album" else None
+            if album is not None:
+                artist = col.artist(self.con, album["artist_id"])
+                ghost_albums.append({"id": album["id"], "title": album["title"], "year": album["year"],
+                                     "artist_id": artist["id"], "artist": artist["name"]})
+        albums = sorted(list(albums) + ghost_albums,
+                        key=lambda a: (a["artist"].casefold(), a["year"] or 0, a["title"].casefold()))
+        tracks = list(tracks) + [t for t in (col.track(self.con, i) for k, i in ghosts if k == "track") if t]
+        tracks.sort(key=lambda t: (t["artist"].casefold(), t["year"] or 0, t["album_id"], t["path"]))
 
         for a in artists:
             artist_albums = col.albums_of_artist(self.con, a["id"])
@@ -947,20 +980,22 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             it.setData(0, Qt.UserRole, ("artist", a["id"], True))
             total = 0
             for al in artist_albums:
+                if ("album", al["id"]) in excluded and self._hidden(cid, "album", al["id"]):
+                    continue
                 child, seconds = self._album_tree_item(
                     al["id"], a["id"], a["name"], al["title"], al["year"], excluded)
                 it.addChild(child)
                 total += seconds
             it.setText(3, format_duration(total))
-            self.tree.addTopLevelItem(it)
+            self._add_top(it, ("artist", a["id"]) in ghosts)
 
         for al in albums:
             it, _seconds = self._album_tree_item(
                 al["id"], al["artist_id"], al["artist"], al["title"], al["year"], excluded, top=True)
-            self.tree.addTopLevelItem(it)
+            self._add_top(it, ("album", al["id"]) in ghosts)
 
         for t in tracks:
-            self.tree.addTopLevelItem(self._track_tree_item(t, top=True))
+            self._add_top(self._track_tree_item(t, top=True), ("track", t["id"]) in ghosts)
 
         self._highlight_playing()
         if state is not None:
@@ -993,6 +1028,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             if album_out:
                 flag = "parent"
             elif ("track", t["id"]) in excluded:
+                if self._hidden(self.current_collection, "track", t["id"]):
+                    continue
                 flag = "self"
             else:
                 flag = None
@@ -1001,10 +1038,26 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             self._mark_excluded(it, "self")
         return it, seconds
 
+    def _hidden(self, cid, kind, item_id):
+        """Excluded rows are hidden, unless just excluded or 'Ver excluidos' is on."""
+        return not self.btn_excluded.isChecked() and (cid, kind, item_id) not in self.leaving
+
+    def _add_top(self, it, ghost):
+        if ghost:
+            key = tuple(it.data(0, Qt.UserRole)[:2])
+            stack = [it]
+            while stack:
+                node = stack.pop()
+                self._mark_excluded(node, "removed")
+                node.setData(0, GHOST_ROLE, key)
+                stack += [node.child(i) for i in range(node.childCount())]
+        self.tree.addTopLevelItem(it)
+
     def _mark_excluded(self, it, flag):
-        """flag: 'self' (excluded on its own) or 'parent' (its album is excluded)."""
+        """flag: 'self' (excluded on its own), 'parent' (its album is excluded) or
+        'removed' (just taken out of the collection, shown for a moment)."""
         it.setData(0, EXCLUDED_ROLE, flag)
-        it.setToolTip(0, "Excluido de esta colección")
+        it.setToolTip(0, "Quitado de esta colección" if flag == "removed" else "Excluido de esta colección")
         for column in range(self.tree.columnCount()):
             it.setForeground(column, QColor(EXCLUDED))
             font = it.font(column)
@@ -1063,46 +1116,96 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         item = self.tree.itemAt(pos)
         if item is None:
             return
-        kind, item_id, is_top = item.data(0, Qt.UserRole)
-        if kind == "artist":
-            artist_id, album_id = item_id, None
-        elif kind == "album":
-            artist_id, album_id = item.data(1, Qt.UserRole), item_id
-        else:
-            artist_id, album_id = item.data(1, Qt.UserRole), item.data(2, Qt.UserRole)
-        flag = item.data(0, EXCLUDED_ROLE)
+        items = self.tree.selectedItems() if item.isSelected() else [item]
+        cid = self.current_collection
+        out, back = [], []   # [(action, kind, id)] to take out / to bring back
+        for it in items:
+            kind, item_id, is_top = it.data(0, Qt.UserRole)
+            flag = it.data(0, EXCLUDED_ROLE)
+            if flag == "removed":
+                back.append(("add", *it.data(0, GHOST_ROLE)))
+            elif flag == "self":
+                back.append(("include", kind, item_id))
+            elif flag == "parent":
+                back.append(("include", "album", it.data(2, Qt.UserRole)))
+            elif is_top:
+                out.append(("remove", kind, item_id))
+            else:
+                out.append(("exclude", kind, item_id))
+        out, back = list(dict.fromkeys(out)), list(dict.fromkeys(back))
 
         menu = QMenu(self)
-        a_artist = menu.addAction("Ir al artista")
-        a_album = menu.addAction("Ir al álbum") if album_id is not None else None
-        menu.addSeparator()
-        a_remove = a_exclude = a_include = a_include_album = None
-        if is_top:
-            a_remove = menu.addAction("Quitar de la colección")
-        elif flag == "self":
-            a_include = menu.addAction("Volver a incluir")
-        elif flag == "parent":
-            a_include_album = menu.addAction("Volver a incluir el álbum")
-        else:
-            a_exclude = menu.addAction("Quitar de la colección")
+        a_artist = a_album = None
+        if len(items) == 1:
+            kind, item_id, _top = item.data(0, Qt.UserRole)
+            artist_id = item_id if kind == "artist" else item.data(1, Qt.UserRole)
+            album_id = item_id if kind == "album" else item.data(2, Qt.UserRole) if kind == "track" else None
+            a_artist = menu.addAction("Ir al artista")
+            a_album = menu.addAction("Ir al álbum") if album_id is not None else None
+            menu.addSeparator()
+        many = len(items) > 1
+        a_out = menu.addAction(f"Quitar de la colección ({len(out)})" if many else "Quitar de la colección") if out else None
+        a_back = menu.addAction(f"Volver a incluir ({len(back)})" if many else
+                                "Volver a incluir el álbum" if back[0][1] == "album" and item.data(0, EXCLUDED_ROLE) == "parent"
+                                else "Volver a incluir") if back else None
 
         chosen = menu.exec(self.tree.viewport().mapToGlobal(pos))
         if chosen is None:
             return
-        cid = self.current_collection
         if chosen is a_artist:
             self._go_to_artist(artist_id)
         elif chosen is a_album:
             self._go_to_album(album_id)
-        elif chosen is a_remove:
-            col.remove(self.con, cid, kind, item_id)
-            self._collection_changed(cid)
-        elif chosen is a_exclude:
-            self._change_with_fade(cid, lambda: col.exclude(self.con, cid, kind, item_id))
-        elif chosen is a_include:
-            self._change_with_fade(cid, lambda: col.include(self.con, cid, kind, item_id))
-        elif chosen is a_include_album:
-            self._change_with_fade(cid, lambda: col.include(self.con, cid, "album", album_id))
+        elif chosen is a_out:
+            self._change_with_fade(cid, lambda: self._take_out_rows(cid, out))
+        elif chosen is a_back:
+            self._change_with_fade(cid, lambda: self._bring_back_rows(cid, back))
+
+    def _take_out_rows(self, cid, rows):
+        deadline = time.monotonic() + LEAVE_SECONDS
+        # exclusions first: removing an artist afterwards forgets the exclusions inside it
+        for action, kind, item_id in sorted(rows, key=lambda r: r[0] == "remove"):
+            if action == "remove":
+                col.remove(self.con, cid, kind, item_id)
+                self.leaving[(cid, kind, item_id)] = (deadline, "removed")
+            else:
+                col.exclude(self.con, cid, kind, item_id)
+                self.leaving[(cid, kind, item_id)] = (deadline, "excluded")
+        self.leave_timer.start()
+        self.toast.show_text(f"{plural(len(rows), 'quitado', 'quitados')}: podés volver a incluirlos "
+                             f"durante {LEAVE_SECONDS} segundos")
+
+    def _bring_back_rows(self, cid, rows):
+        for action, kind, item_id in rows:
+            if action == "add":
+                col.add(self.con, cid, kind, item_id)
+            else:
+                col.include(self.con, cid, kind, item_id)
+            self.leaving.pop((cid, kind, item_id), None)
+
+    def _leave_tick(self):
+        now = time.monotonic()
+        expired = [key for key, (deadline, _) in self.leaving.items() if deadline <= now]
+        for key in expired:
+            del self.leaving[key]
+        if not self.leaving:
+            self.leave_timer.stop()
+        cid = self.current_collection
+        gone = {(kind, item_id) for c, kind, item_id in expired if c == cid}
+        if not gone or self.pages.currentIndex() != PAGE_COLLECTION or self.btn_excluded.isChecked():
+            if gone and self.pages.currentIndex() == PAGE_COLLECTION:
+                self._show_collection(cid, keep_state=True)   # ghosts of removed items still go
+            return
+        fading = []
+        for path, it in self._tree_items_by_path().items():
+            if it.data(0, EXCLUDED_ROLE) and any(step in gone for step in path):
+                old, _ = self._item_colors(it)
+                fading.append((it, old, [QColor(BACKGROUND)] * len(old), None))
+        self._animate_rows(fading, lambda: self._show_collection(cid, keep_state=True))
+
+    def _toggle_excluded(self, _on):
+        if self.current_collection is not None and self.pages.currentIndex() == PAGE_COLLECTION:
+            self._show_collection(self.current_collection, keep_state=True)
 
     def _tree_items_by_path(self):
         """{path of (kind, id) from the top: item} for the whole collection tree."""
@@ -1132,7 +1235,13 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             new, brushes = self._item_colors(it)
             if old is not None and old != new:
                 fading.append((it, old, new, brushes))
+        self._animate_rows(fading)
+
+    def _animate_rows(self, fading, then=None):
+        """fading: [(item, old colors, new colors, final brushes or None)] per column."""
         if not fading:
+            if then is not None:
+                then()
             return
 
         def step(t):
@@ -1144,8 +1253,10 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
 
         def done():
             for it, _, _, brushes in fading:
-                for column, brush in enumerate(brushes):
+                for column, brush in enumerate(brushes or []):
                     it.setData(column, Qt.ForegroundRole, brush if brush.style() != Qt.NoBrush else None)
+            if then is not None:
+                then()
 
         self.tree_fade = QVariantAnimation(self)
         self.tree_fade.setDuration(TREE_FADE_MS)

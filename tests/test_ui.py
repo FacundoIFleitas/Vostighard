@@ -9,7 +9,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QEvent, QPointF, QSettings, Qt  # noqa: E402
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, QSettings, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QDragMoveEvent, QDropEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox  # noqa: E402
 
@@ -148,6 +148,8 @@ def test_excluding_an_album_updates_tree_count_and_engine(window):
     window._collection_changed(window.cid)
     assert window.collection_header.subtitle.text().startswith("4 temas")
     assert len(window.engine.tracks) == 4
+    assert window.tree.topLevelItem(0).childCount() == 1           # excluded rows are hidden...
+    window.btn_excluded.setChecked(True)                            # ...unless asked for
     album_item = window.tree.topLevelItem(0).child(1)
     assert album_item.data(0, EXCLUDED_ROLE) == "self"
 
@@ -580,7 +582,8 @@ def test_excluding_fades_the_rows(window, monkeypatch):
     monkeypatch.setattr(ui.window, "TREE_FADE_MS", 80)
     window._show_collection(window.cid)
     almendra_ii = album_id(window, "Almendra II")
-    window._change_with_fade(window.cid, lambda: col.exclude(window.con, window.cid, "album", almendra_ii))
+    window._change_with_fade(window.cid, lambda: window._take_out_rows(
+        window.cid, [("exclude", "album", almendra_ii)]))
     album = window.tree.topLevelItem(0).child(1)
     assert window.tree_fade is not None
     assert album.foreground(0).color() != QColor(EXCLUDED)        # still fading
@@ -588,3 +591,56 @@ def test_excluding_fades_the_rows(window, monkeypatch):
     window._change_with_fade(window.cid, lambda: col.include(window.con, window.cid, "album", almendra_ii))
     window._show_collection(window.cid, keep_state=True)          # a rebuild mid-fade is safe
     wait(0.15)
+
+
+def tree_keys(window):
+    return {path[-1]: it for path, it in window._tree_items_by_path().items()}
+
+
+def test_take_out_many_rows_then_they_disappear(window, monkeypatch):
+    from ui.window import EXCLUDED_ROLE
+    monkeypatch.setattr(ui.window, "TREE_FADE_MS", 30)
+    monkeypatch.setattr(ui.window, "LEAVE_SECONDS", 0.2)
+    col.add(window.con, window.cid, "album", album_id(window, "Artaud"))
+    window._show_collection(window.cid)
+    window.tree.expandAll()
+    keys = tree_keys(window)
+    almendra_ii = album_id(window, "Almendra II")
+    first_track = col.tracks_of_album(window.con, album_id(window, "Almendra"))[0]["id"]
+    window.tree.clearSelection()
+    for key in (("album", almendra_ii), ("track", first_track), ("album", album_id(window, "Artaud"))):
+        keys[key].setSelected(True)
+    menu_rows = []
+
+    def read_and_close():
+        popup = QApplication.activePopupWidget()
+        menu_rows.append([x.text() for x in popup.actions()])
+        popup.close()
+
+    QTimer.singleShot(100, read_and_close)
+    window._tree_menu(window.tree.visualItemRect(keys[("album", almendra_ii)]).center())
+    assert "Quitar de la colección (3)" in menu_rows[0]
+
+    window._change_with_fade(window.cid, lambda: window._take_out_rows(window.cid, [
+        ("exclude", "album", almendra_ii), ("exclude", "track", first_track),
+        ("remove", "album", album_id(window, "Artaud"))]))
+    assert len(col.tracks(window.con, window.cid)) == 3                # already out of what plays
+    keys = tree_keys(window)
+    assert keys[("album", album_id(window, "Artaud"))].data(0, EXCLUDED_ROLE) == "removed"   # still shown, grey
+    assert keys[("album", almendra_ii)].data(0, EXCLUDED_ROLE) == "self"
+
+    assert wait_for(lambda: not window.leaving and window.tree_fade is None or
+                    ("album", almendra_ii) not in tree_keys(window), timeout=3)
+    assert wait_for(lambda: ("album", album_id(window, "Artaud")) not in tree_keys(window), timeout=3)
+    keys = tree_keys(window)
+    assert ("album", almendra_ii) not in keys and ("track", first_track) not in keys
+
+
+def test_bring_back_a_removed_row(window, monkeypatch):
+    monkeypatch.setattr(ui.window, "TREE_FADE_MS", 30)
+    artaud = album_id(window, "Artaud")
+    col.add(window.con, window.cid, "album", artaud)
+    window._show_collection(window.cid)
+    window._change_with_fade(window.cid, lambda: window._take_out_rows(window.cid, [("remove", "album", artaud)]))
+    window._change_with_fade(window.cid, lambda: window._bring_back_rows(window.cid, [("add", "album", artaud)]))
+    assert col.is_direct(window.con, window.cid, "album", artaud) and not window.leaving
