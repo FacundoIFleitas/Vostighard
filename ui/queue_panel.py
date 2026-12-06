@@ -4,7 +4,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QDockWidget, QLabel, QListWidgetItem, QMenu, QVBoxLayout, QWidget
 
 from ui.style import LINK, MUTED, ORANGE, TEXT
-from ui.widgets import QueueList
+from ui.widgets import QueueList, flash_button, float_badge
 
 QUEUE_ROW_HEIGHT = 48
 HEADER_ROW_HEIGHT = 30
@@ -37,6 +37,7 @@ class QueuePanelMixin:
         self.engine.track_changed.connect(lambda _t: self._refresh_queue())
         self.mode_combo.currentIndexChanged.connect(lambda _i: self._refresh_queue())
         self.engine.queue_changed.connect(self._refresh_queue)
+        self.engine.queued.connect(self._queue_pulse)
 
     def _refresh_queue(self):
         rows = self.engine.queue_view()
@@ -150,3 +151,7 @@ class QueuePanelMixin:
             self._go_to_artist(t["artist_id"])
         elif chosen is a_album:
             self._go_to_album(t["album_id"])
+
+    def _queue_pulse(self, count):
+        flash_button(self.btn_queue)
+        float_badge(self.btn_queue, f"+{count}")

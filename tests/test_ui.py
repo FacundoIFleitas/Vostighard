@@ -18,6 +18,8 @@ from core.database import connect  # noqa: E402
 from core.importer import import_library  # noqa: E402
 import ui.player_bar  # noqa: E402
 import ui.window  # noqa: E402
+import ui.queue_panel  # noqa: E402
+from PySide6.QtGui import QColor  # noqa: E402
 from ui.widgets import decode_items  # noqa: E402
 
 SECONDS = 3
@@ -561,3 +563,28 @@ def test_search_steps_are_one_history_entry(window):
     assert window.history.current == ("search", "almendra") and window.search_box.text() == "almendra"
     window.go_back()
     assert window.history.current == ("library",) and window.search_box.text() == ""
+
+
+def test_queue_button_pulses_when_adding(window, monkeypatch):
+    pulses = []
+    monkeypatch.setattr(ui.queue_panel, "float_badge", lambda anchor, text: pulses.append(text))
+    tracks = col.tracks(window.con, window.cid)
+    window.engine.enqueue(tracks[:1])                 # nothing playing: it starts, no pulse
+    window.engine.enqueue(tracks[1:4])
+    window.engine.play_next(tracks[4:5])
+    assert pulses == ["+3", "+1"]
+
+
+def test_excluding_fades_the_rows(window, monkeypatch):
+    from ui.style import EXCLUDED
+    monkeypatch.setattr(ui.window, "TREE_FADE_MS", 80)
+    window._show_collection(window.cid)
+    almendra_ii = album_id(window, "Almendra II")
+    window._change_with_fade(window.cid, lambda: col.exclude(window.con, window.cid, "album", almendra_ii))
+    album = window.tree.topLevelItem(0).child(1)
+    assert window.tree_fade is not None
+    assert album.foreground(0).color() != QColor(EXCLUDED)        # still fading
+    assert wait_for(lambda: album.foreground(0).color() == QColor(EXCLUDED))
+    window._change_with_fade(window.cid, lambda: col.include(window.con, window.cid, "album", almendra_ii))
+    window._show_collection(window.cid, keep_state=True)          # a rebuild mid-fade is safe
+    wait(0.15)

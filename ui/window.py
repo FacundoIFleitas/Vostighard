@@ -3,7 +3,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QEventLoop, QPoint, QRect, QSettings, QSize, QStandardPaths, Qt, QTimer
+from PySide6.QtCore import (QEasingCurve, QEvent, QEventLoop, QPoint, QRect, QSettings, QSize, QStandardPaths, Qt,
+                            QTimer, QVariantAnimation)
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QPolygon, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
@@ -26,10 +27,11 @@ from ui.history import History
 from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
 from ui.settings_dialog import SettingsDialog
-from ui.style import COVER_SIZE, EXCLUDED, HEADER_COVER, LINK, MUTED, ORANGE, STYLESHEET, format_duration
+from ui.style import COVER_SIZE, EXCLUDED, HEADER_COVER, LINK, MUTED, ORANGE, STYLESHEET, TEXT, format_duration
 from ui.widgets import DragGhost, DragGrid, DragTable, DragTree, PageHeader, PanelList, Toast, fade_in, link
 
 ASK_DELAY_MS = 350
+TREE_FADE_MS = 600
 APP_ICON = Path(__file__).resolve().parent.parent / "assets" / "vostighard.svg"
 
 LIBRARY = 0   # panel row id of "Biblioteca"
@@ -226,6 +228,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.collection_header.add_action("Cola", "queue").clicked.connect(
             lambda: self._enqueue("collection", self.current_collection, False))
         self.tree = DragTree()
+        self.tree_fade = None
         self.tree.setHeaderLabels(["Título", "Artista", "Álbum", "Duración"])
         self.tree.setAlternatingRowColors(True)
         self.tree.setUniformRowHeights(True)
@@ -923,6 +926,9 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
     # ----- collection view -----
 
     def _show_collection(self, cid, keep_state=False):
+        if self.tree_fade is not None:
+            self.tree_fade.stop()   # its items are about to be deleted
+            self.tree_fade = None
         state = self._tree_state() if keep_state else None
         self.current_collection = cid
         if not keep_state:
@@ -1092,14 +1098,64 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             col.remove(self.con, cid, kind, item_id)
             self._collection_changed(cid)
         elif chosen is a_exclude:
-            col.exclude(self.con, cid, kind, item_id)
-            self._collection_changed(cid)
+            self._change_with_fade(cid, lambda: col.exclude(self.con, cid, kind, item_id))
         elif chosen is a_include:
-            col.include(self.con, cid, kind, item_id)
-            self._collection_changed(cid)
+            self._change_with_fade(cid, lambda: col.include(self.con, cid, kind, item_id))
         elif chosen is a_include_album:
-            col.include(self.con, cid, "album", album_id)
-            self._collection_changed(cid)
+            self._change_with_fade(cid, lambda: col.include(self.con, cid, "album", album_id))
+
+    def _tree_items_by_path(self):
+        """{path of (kind, id) from the top: item} for the whole collection tree."""
+        out = {}
+        stack = [(self.tree.topLevelItem(i), ()) for i in range(self.tree.topLevelItemCount())]
+        while stack:
+            it, parent = stack.pop()
+            path = parent + (tuple(it.data(0, Qt.UserRole)[:2]),)
+            out[path] = it
+            stack += [(it.child(i), path) for i in range(it.childCount())]
+        return out
+
+    def _item_colors(self, it):
+        columns = range(self.tree.columnCount())
+        brushes = [it.foreground(c) for c in columns]
+        return [b.color() if b.style() != Qt.NoBrush else QColor(TEXT) for b in brushes], brushes
+
+    def _change_with_fade(self, cid, change):
+        """Apply an exclusion change, then fade the affected rows from their old colors to
+        the new ones instead of switching at once."""
+        before = {path: self._item_colors(it)[0] for path, it in self._tree_items_by_path().items()}
+        change()
+        self._collection_changed(cid)
+        fading = []
+        for path, it in self._tree_items_by_path().items():
+            old = before.get(path)
+            new, brushes = self._item_colors(it)
+            if old is not None and old != new:
+                fading.append((it, old, new, brushes))
+        if not fading:
+            return
+
+        def step(t):
+            for it, old, new, _ in fading:
+                for column, (a, b) in enumerate(zip(old, new)):
+                    it.setForeground(column, QColor(
+                        round(a.red() + (b.red() - a.red()) * t), round(a.green() + (b.green() - a.green()) * t),
+                        round(a.blue() + (b.blue() - a.blue()) * t)))
+
+        def done():
+            for it, _, _, brushes in fading:
+                for column, brush in enumerate(brushes):
+                    it.setData(column, Qt.ForegroundRole, brush if brush.style() != Qt.NoBrush else None)
+
+        self.tree_fade = QVariantAnimation(self)
+        self.tree_fade.setDuration(TREE_FADE_MS)
+        self.tree_fade.setStartValue(0.0)
+        self.tree_fade.setEndValue(1.0)
+        self.tree_fade.setEasingCurve(QEasingCurve.InOutQuad)
+        self.tree_fade.valueChanged.connect(step)
+        self.tree_fade.finished.connect(done)
+        step(0.0)
+        self.tree_fade.start()
 
     def _on_items_dropped(self, cid, refs):
         self._add_refs(cid, refs)

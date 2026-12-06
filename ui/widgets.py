@@ -571,6 +571,49 @@ def fade_in(widget):
     animation.start(QAbstractAnimation.DeleteWhenStopped)
 
 
+def flash_button(button, ms=700):
+    """Orange glow on a button that fades out."""
+    animation = QVariantAnimation(button)
+    animation.setDuration(ms)
+    animation.setStartValue(0.0)
+    animation.setKeyValueAt(0.15, 1.0)
+    animation.setEndValue(0.0)
+    animation.valueChanged.connect(lambda v: button.setStyleSheet(
+        f"background: rgba(217, 130, 43, {int(110 * v)}); border-radius: 4px;"))
+    animation.finished.connect(lambda: button.setStyleSheet(""))
+    animation.start(QAbstractAnimation.DeleteWhenStopped)
+
+
+def float_badge(anchor, text, rise=26, ms=1000):
+    """A small orange label that rises from above a widget and fades away."""
+    window = anchor.window()
+    badge = QLabel(text, window)
+    badge.setObjectName("badge")
+    badge.setAttribute(Qt.WA_TransparentForMouseEvents)
+    badge.adjustSize()
+    top_center = anchor.mapTo(window, QPoint(anchor.width() // 2, 0))
+    start = QPoint(top_center.x() - badge.width() // 2, top_center.y() - badge.height() + 4)
+    badge.move(start)
+    effect = QGraphicsOpacityEffect(badge)
+    badge.setGraphicsEffect(effect)
+    badge.show()
+    badge.raise_()
+    animation = QVariantAnimation(badge)
+    animation.setDuration(ms)
+    animation.setStartValue(0.0)
+    animation.setEndValue(1.0)
+    animation.setEasingCurve(QEasingCurve.OutCubic)
+
+    def step(t):
+        badge.move(start.x(), start.y() - int(rise * t))
+        effect.setOpacity(min(1.0, 4 * t) if t < 0.6 else max(0.0, (1 - t) / 0.4))
+
+    animation.valueChanged.connect(step)
+    animation.finished.connect(badge.deleteLater)
+    animation.start(QAbstractAnimation.DeleteWhenStopped)
+    return badge
+
+
 class QueueList(QListWidget):
     """Queue panel list. Rows inside movable_rows (a range) can be dragged to reorder them;
     emits moved(source_row, target_row) and leaves rebuilding the list to the owner."""

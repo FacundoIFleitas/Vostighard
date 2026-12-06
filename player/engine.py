@@ -22,6 +22,7 @@ class Engine(QObject):
     stopped = Signal()
     error = Signal(str)
     queue_changed = Signal()
+    queued = Signal(int)   # how many tracks were just added to the queue
     listened = Signal(object)
 
     # Emitted from mpv's thread, delivered on the GUI thread.
@@ -143,6 +144,7 @@ class Engine(QObject):
             return
         self.order.play_next(tracks)
         self._queue_edited()
+        self.queued.emit(len(tracks))
 
     def enqueue(self, tracks):
         tracks = list(tracks)
@@ -153,6 +155,7 @@ class Engine(QObject):
             return
         self.order.enqueue(tracks)
         self._queue_edited()
+        self.queued.emit(len(tracks))
 
     def dequeue(self, track):
         if self.order.dequeue(track):
