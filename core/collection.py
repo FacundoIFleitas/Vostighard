@@ -221,3 +221,39 @@ def take_out(con, collection_id, kind, item_id):
     remove(con, collection_id, kind, item_id)
     if kind != "artist" and any(c["id"] == collection_id for c in collections_with(con, kind, item_id)):
         exclude(con, collection_id, kind, item_id)
+
+
+def tracks_of(con, kind, item_id):
+    if kind == "artist":
+        return tracks_of_artist(con, item_id)
+    if kind == "album":
+        return tracks_of_album(con, item_id)
+    t = track(con, item_id)
+    return [t] if t is not None else []
+
+
+def title_key(title):
+    """Comparable form of a title: no accents, case, punctuation or leading track number."""
+    from core.search import fold
+    words = "".join(c if c.isalnum() else " " for c in fold(title)).split()
+    if len(words) > 1 and words[0].isdigit():
+        words = words[1:]
+    return " ".join(words)
+
+
+def overlap(con, collection_id, refs):
+    """What adding refs [(kind, id)] would repeat. Returns (adding, already, same_name):
+    every track of refs, the ones already in the collection, and (new track, track in
+    the collection) pairs of the same artist and title but another file."""
+    inside = tracks(con, collection_id)
+    ids = {t["id"] for t in inside}
+    by_name = {(t["artist_id"], title_key(t["title"])): t for t in inside}
+    adding = {}
+    for kind, item_id in refs:
+        for t in tracks_of(con, kind, item_id):
+            adding.setdefault(t["id"], t)
+    adding = list(adding.values())
+    already = [t for t in adding if t["id"] in ids]
+    same_name = [(t, by_name[key]) for t in adding
+                 if t["id"] not in ids and (key := (t["artist_id"], title_key(t["title"]))) in by_name]
+    return adding, already, same_name

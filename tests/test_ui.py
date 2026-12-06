@@ -397,3 +397,55 @@ def test_volume_normalization_measures_in_background_and_applies(window):
     QSettings("Vostighard", "Vostighard").setValue("normalization", "off")
     window._apply_normalization()
     assert window.engine.player.volume_gain == 0
+
+
+def test_dropping_what_is_already_there_changes_nothing(window, monkeypatch):
+    asked = []
+    monkeypatch.setattr(window, "_confirm_repeated", lambda *a: asked.append(a))
+    almendra = album_id(window, "Almendra II")
+    before = col.items(window.con, window.cid)
+    assert not window._add_refs(window.cid, [("album", almendra)])   # already in through the artist
+    assert col.items(window.con, window.cid) == before and not asked
+    assert window.panel.glow_target == window.cid                     # flashed anyway
+
+
+def test_repeated_titles_ask_and_can_be_left_out(window, monkeypatch):
+    other = col.create(window.con, "Otra")
+    artaud = album_id(window, "Artaud")
+    col.add(window.con, other, "album", artaud)
+    # Same titles ("Tema 1".."Tema 4"), but another artist: not repeated
+    choice = []
+    monkeypatch.setattr(window, "_confirm_repeated", lambda name, same: choice.append(same) or None)
+    assert window._add_refs(other, [("album", album_id(window, "Almendra II"))])
+    assert not choice
+
+    # A track of the same artist and title in another file is repeated
+    first = album_id(window, "Almendra II")
+    tracks = col.tracks_of_album(window.con, first)
+    window.con.execute("UPDATE tracks SET title = '02 - Tema 1' WHERE id = ?", (tracks[1]["id"],))
+    rock = window.cid
+    col.remove(window.con, rock, "artist", window.con.execute(
+        "SELECT id FROM artists WHERE name = 'Almendra'").fetchone()[0])
+    col.add(window.con, rock, "track", tracks[0]["id"])
+    assert not window._add_refs(rock, [("album", first)])           # cancelled
+    assert len(choice) == 1 and [new["id"] for new, _ in choice[0]] == [tracks[1]["id"]]
+
+    monkeypatch.setattr(window, "_confirm_repeated", lambda name, same: [new for new, _ in same])
+    assert window._add_refs(rock, [("album", first)])
+    ids = {t["id"] for t in col.tracks(window.con, rock)}
+    assert tracks[0]["id"] in ids and tracks[1]["id"] not in ids and tracks[2]["id"] in ids
+
+
+def test_drag_card_and_panel_glow_paint(window):
+    from ui.widgets import NEW_COLLECTION, drag_card
+    card = drag_card(None, "Un título muy largo " * 5, "3 temas", 3, 2.0)
+    assert not card.isNull() and card.devicePixelRatio() == 2.0
+
+    window.panel.resize(220, 500)
+    window.panel.dragging = True
+    window.panel._glow_on(NEW_COLLECTION)
+    window.panel.grab()
+    window.panel._glow_on(window.cid)
+    window.panel.grab()
+    window.panel._drag_ended()
+    assert window.panel.glow_target is None and window.panel.glow == 0

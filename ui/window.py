@@ -473,13 +473,59 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         QToolTip.showText(QCursor.pos(), f"Quitado de «{col.name_of(self.con, cid)}»")
 
     def _add_to_collection(self, kind, item_id, cid):
-        if cid == "new":
-            cid = self._new_collection()
+        self._add_refs(None if cid == "new" else cid, [(kind, item_id)])
+
+    def _add_refs(self, cid, refs):
+        """Add [(kind, id)] to a collection (None = a new one), asking first if that would
+        repeat songs. Returns whether something was added."""
         if cid is None:
-            return
-        col.add(self.con, cid, kind, item_id)
+            cid = self._new_collection()
+            if cid is None:
+                return False
+        name = col.name_of(self.con, cid)
+        adding, already, same_name = col.overlap(self.con, cid, refs)
+        if adding and len(already) == len(adding):
+            self.panel.flash(cid)
+            QToolTip.showText(QCursor.pos(), f"Ya estaba en «{name}»")
+            return False
+        skip = []
+        if same_name:
+            skip = self._confirm_repeated(name, same_name)
+            if skip is None:
+                return False
+        for kind, item_id in refs:
+            col.add(self.con, cid, kind, item_id)
+        for t in skip:
+            col.take_out(self.con, cid, "track", t["id"])
         self._refresh_panel(self._panel_id())
         self._collection_changed(cid)
+        self.panel.flash(cid)
+        added = len(adding) - len(already) - len(skip)
+        QToolTip.showText(QCursor.pos(), f"{plural(added, 'tema agregado', 'temas agregados')} a «{name}»")
+        return True
+
+    def _confirm_repeated(self, name, same_name):
+        """Asks what to do with songs the collection already has in another file.
+        Returns the new tracks to leave out ([] = add everything) or None to cancel."""
+        shown = 6
+        lines = [f"• {new['title']} ({new['album']}): ya está la de «{old['album']}»"
+                 for new, old in same_name[:shown]]
+        if len(same_name) > shown:
+            lines.append(f"• y {len(same_name) - shown} más")
+        box = QMessageBox(QMessageBox.Question, "Temas repetidos",
+                          f"«{name}» ya tiene {plural(len(same_name), 'tema', 'temas')} "
+                          "con el mismo nombre, de otro disco:", parent=self)
+        box.setInformativeText("\n".join(lines))
+        without = box.addButton("Agregar sin repetidos", QMessageBox.AcceptRole)
+        everything = box.addButton("Agregar todo", QMessageBox.AcceptRole)
+        box.addButton("Cancelar", QMessageBox.RejectRole)
+        box.setDefaultButton(without)
+        box.exec()
+        if box.clickedButton() is without:
+            return [new for new, _ in same_name]
+        if box.clickedButton() is everything:
+            return []
+        return None
 
     # ----- library views -----
 
@@ -911,16 +957,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             self._collection_changed(cid)
 
     def _on_items_dropped(self, cid, refs):
-        if cid is None:
-            cid = self._new_collection()
-            if cid is None:
-                return
-        for kind, item_id in refs:
-            col.add(self.con, cid, kind, item_id)
-        self._refresh_panel(self._panel_id())
-        self._collection_changed(cid)
-        what = "1 elemento" if len(refs) == 1 else f"{len(refs)} elementos"
-        QToolTip.showText(QCursor.pos(), f"{what} agregado a «{col.name_of(self.con, cid)}»")
+        self._add_refs(cid, refs)
 
     def _collection_changed(self, cid):
         if self.engine.collection_id == cid:

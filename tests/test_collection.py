@@ -134,3 +134,34 @@ def test_take_out_removes_direct_items_and_excludes_inherited_ones(con, library)
 
     col.take_out(con, cid, "artist", pappo)
     assert col.items(con, cid) == ([], [], []) and col.exclusions(con, cid) == set()
+
+
+def test_overlap_finds_same_files_and_same_titles(con, tmp_path):
+    root = tmp_path / "Musica"
+    for f in ["Almendra/[1969] Almendra/01 - Muchacha (ojos de papel).flac",
+              "Almendra/[1969] Almendra/02 - Color humano.flac",
+              "Almendra/[1980] En vivo/01 - Muchacha (Ojos de Papel).flac",
+              "Almendra/[1980] En vivo/02 - Rutas argentinas.flac",
+              "Spinetta/[1990] Otro/01 - Muchacha (ojos de papel).flac"]:
+        (root / f).parent.mkdir(parents=True, exist_ok=True)
+        (root / f).write_bytes(b"")
+    import_library(con, root)
+    cid = col.create(con, "A")
+    studio = id_of(con, "albums", "title", "Almendra")
+    live = id_of(con, "albums", "title", "En vivo")
+    col.add(con, cid, "album", studio)
+
+    adding, already, same = col.overlap(con, cid, [("album", studio)])
+    assert len(adding) == len(already) == 2 and same == []
+
+    adding, already, same = col.overlap(con, cid, [("album", live)])
+    assert already == []
+    assert [(new["album"], old["album"]) for new, old in same] == [("En vivo", "Almendra")]
+
+    other = id_of(con, "albums", "title", "Otro")
+    assert col.overlap(con, cid, [("album", other)])[2] == []   # same title, another artist
+
+
+def test_title_key_ignores_accents_case_punctuation_and_track_number():
+    assert col.title_key("03 - Canción  para mi muerte!") == col.title_key("cancion para mi muerte")
+    assert col.title_key("1999") == "1999"

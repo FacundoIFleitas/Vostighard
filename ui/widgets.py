@@ -1,17 +1,22 @@
 import html
 import json
 
-from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QMimeData, QPropertyAnimation, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QMimeData, QPoint, QPropertyAnimation, QRectF, QSize, Qt,
+                            QVariantAnimation, Signal)
+from PySide6.QtGui import QColor, QDrag, QFont, QFontMetrics, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QListWidget, QPushButton,
                                QSlider, QStyle, QTableWidget, QTreeWidget, QVBoxLayout, QWidget)
 
 from ui.icons import icon
-from ui.style import BACKGROUND, LINK, TEXT
+from ui.style import BACKGROUND, LINK, MUTED, ORANGE, TEXT
 
 MIME_TYPE = "application/x-vostighard-items"
-DROP_HIGHLIGHT = "#3A2A1A"
 FADE_MS = 140
+GLOW_MS = 140
+FLASH_MS = 800
+NEW_COLLECTION = "new"
+KIND_NAMES = {"artist": ("Artista", "artistas"), "album": ("Álbum", "álbumes"), "track": ("Tema", "temas")}
+CARD_W, CARD_H, CARD_COVER, CARD_OFFSET = 250, 60, 44, 14
 
 
 def encode_items(refs):
@@ -27,13 +32,116 @@ def decode_items(mime):
     return [(kind, item_id) for kind, item_id in json.loads(bytes(mime.data(MIME_TYPE)).decode())]
 
 
+def describe(refs):
+    kinds = {kind for kind, _ in refs}
+    if len(refs) == 1:
+        return KIND_NAMES[refs[0][0]][0]
+    if len(kinds) == 1:
+        return f"{len(refs)} {KIND_NAMES[kinds.pop()][1]}"
+    return f"{len(refs)} elementos"
+
+
+def _orange(alpha):
+    color = QColor(ORANGE)
+    color.setAlpha(max(0, min(255, int(alpha))))
+    return color
+
+
+def drag_card(pixmap, title, subtitle, count, ratio=1.0):
+    """Translucent card shown under the cursor while dragging: cover, name and how many.
+    It starts CARD_OFFSET px right of and below the cursor, so it doesn't hide the target."""
+    width, height = CARD_OFFSET + CARD_W + 8, CARD_OFFSET + CARD_H + 8
+    out = QPixmap(int(width * ratio), int(height * ratio))
+    out.setDevicePixelRatio(ratio)
+    out.fill(Qt.transparent)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.setOpacity(0.9)
+    base = p.font()
+    card = QRectF(CARD_OFFSET + 0.5, CARD_OFFSET + 0.5, CARD_W, CARD_H)
+    if count > 1:   # a pile
+        p.setPen(QPen(QColor("#3A3A42"), 1))
+        p.setBrush(QColor("#202026"))
+        p.drawRoundedRect(card.translated(6, 6), 8, 8)
+    p.setPen(QPen(_orange(200), 1.2))
+    p.setBrush(QColor("#26262D"))
+    p.drawRoundedRect(card, 8, 8)
+
+    cover = QRectF(card.left() + 8, card.top() + 8, CARD_COVER, CARD_COVER)
+    if pixmap is not None and not pixmap.isNull():
+        p.drawPixmap(cover, fit_cover(pixmap, round(CARD_COVER * ratio)), QRectF())
+    else:
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#0F0F12"))
+        p.drawRoundedRect(cover, 4, 4)
+        note = QFont(base)
+        note.setPointSizeF(base.pointSizeF() * 1.8)
+        p.setFont(note)
+        p.setPen(QColor(ORANGE))
+        p.drawText(cover, Qt.AlignCenter, "♪")
+
+    left = cover.right() + 10
+    width = card.right() - left - (34 if count > 1 else 10)
+    bold = QFont(base)
+    bold.setBold(True)
+    p.setFont(bold)
+    p.setPen(QColor(TEXT))
+    p.drawText(QRectF(left, card.top() + 10, width, 22), Qt.AlignLeft | Qt.AlignVCenter,
+               QFontMetrics(bold).elidedText(title, Qt.ElideRight, int(width)))
+    p.setFont(base)
+    p.setPen(QColor(MUTED))
+    p.drawText(QRectF(left, card.top() + 30, width, 20), Qt.AlignLeft | Qt.AlignVCenter, subtitle)
+
+    if count > 1:
+        badge = QRectF(card.right() - 30, card.top() + (CARD_H - 22) / 2, 22, 22)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(ORANGE))
+        p.drawEllipse(badge)
+        p.setFont(bold)
+        p.setPen(QColor(BACKGROUND))
+        p.drawText(badge, Qt.AlignCenter, str(count) if count < 100 else "99+")
+    p.end()
+    return out
+
+
+class DragPreview:
+    """Mixin for the drag sources: drags show a card of what is being dragged."""
+
+    def drag_preview(self, items):
+        """(cover pixmap or None, title) of the first dragged item."""
+        return None, ""
+
+    def startDrag(self, actions):
+        items = self.selectedItems()
+        if not items:
+            return
+        mime = self.mimeData(items)
+        refs = decode_items(mime)
+        if not refs:
+            return
+        pixmap, title = self.drag_preview(items)
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        drag.setPixmap(drag_card(pixmap, title, describe(refs), len(refs), self.devicePixelRatioF()))
+        drag.setHotSpot(QPoint(0, 0))
+        drag.exec(Qt.CopyAction)
+
+
+def _icon_pixmap(icon_):
+    if icon_.isNull():
+        return None
+    sizes = icon_.availableSizes()
+    return icon_.pixmap(max(sizes, key=lambda s: s.width()) if sizes else QSize(CARD_COVER * 2, CARD_COVER * 2))
+
+
 def _make_drag_source(view):
     view.setDragEnabled(True)
     view.setDragDropMode(QAbstractItemView.DragOnly)
     view.setSelectionMode(QAbstractItemView.ExtendedSelection)
 
 
-class DragGrid(QListWidget):
+class DragGrid(DragPreview, QListWidget):
     """Icon grid of artists or albums; dragging carries (kind, id) of the selected items."""
 
     def __init__(self, kind, icon_size, grid_size):
@@ -55,8 +163,11 @@ class DragGrid(QListWidget):
     def mimeData(self, items):
         return encode_items([(self.kind, it.data(Qt.UserRole)) for it in items])
 
+    def drag_preview(self, items):
+        return _icon_pixmap(items[0].icon()), items[0].text().split("\n")[0]
 
-class DragTable(QTableWidget):
+
+class DragTable(DragPreview, QTableWidget):
     """Track table; track_id_at(row) gives the track id of a row."""
 
     def __init__(self, rows, columns, track_id_at):
@@ -71,8 +182,12 @@ class DragTable(QTableWidget):
         rows = sorted({it.row() for it in items})
         return encode_items([("track", self.track_id_at(row)) for row in rows])
 
+    def drag_preview(self, items):
+        title = self.item(min(it.row() for it in items), 1)
+        return None, title.text() if title is not None else ""
 
-class DragTree(QTreeWidget):
+
+class DragTree(DragPreview, QTreeWidget):
     """Collection tree; each item stores (kind, id, is_top) in column 0."""
 
     def __init__(self):
@@ -90,17 +205,25 @@ class DragTree(QTreeWidget):
                 refs.append(ref)
         return encode_items(refs)
 
+    def drag_preview(self, items):
+        return _icon_pixmap(items[0].icon(0)), items[0].text(0)
+
 
 class PanelList(QListWidget):
     """Collections panel. Right click doesn't change the selection (which would navigate).
-    Accepts dropped items: on a collection, or on empty space to create a new one."""
+    Accepts dropped items: on a collection, or on empty space to create a new one. While
+    dragging, the collection under the cursor lights up and the empty space shows a hint."""
 
     items_dropped = Signal(object, list)   # collection id (None = new collection), [(kind, id)]
 
     def __init__(self, fixed_ids):
         super().__init__()
         self.fixed_ids = set(fixed_ids)   # rows that are not collections
-        self._drop_item = None
+        self.dragging = False
+        self.glow_target = None           # collection id, NEW_COLLECTION or None
+        self.glow = 0.0
+        self.animation = QVariantAnimation(self)
+        self.animation.valueChanged.connect(self._set_glow)
         self.setAcceptDrops(True)
         self.viewport().setAcceptDrops(True)
 
@@ -121,34 +244,77 @@ class PanelList(QListWidget):
             return False, None
         return True, it
 
-    def _set_drop_item(self, it):
-        if self._drop_item is it:
+    def _item_of(self, collection_id):
+        for i in range(self.count()):
+            if self.item(i).data(Qt.UserRole) == collection_id:
+                return self.item(i)
+        return None
+
+    def _new_area(self):
+        """Empty space below the last row, where a drop creates a collection."""
+        top = self.visualItemRect(self.item(self.count() - 1)).bottom() + 8 if self.count() else 0
+        area = QRectF(self.viewport().rect()).adjusted(6, 0, -6, -6)
+        area.setTop(max(top, 0))
+        return area if area.height() >= 40 else None
+
+    def _set_glow(self, value):
+        self.glow = value
+        self.viewport().update()
+
+    def _animate(self, start, end, ms, keys=()):
+        self.animation.stop()
+        self.animation.setKeyValues([])
+        self.animation.setDuration(ms)
+        self.animation.setStartValue(start)
+        for at, value in keys:
+            self.animation.setKeyValueAt(at, value)
+        self.animation.setEndValue(end)
+        self.animation.setEasingCurve(QEasingCurve.OutCubic)
+        self.animation.start()
+
+    def _glow_on(self, target):
+        if target == self.glow_target:
             return
-        if self._drop_item is not None:
-            self._drop_item.setData(Qt.BackgroundRole, None)
-        self._drop_item = it
-        if it is not None:
-            it.setBackground(QColor(DROP_HIGHLIGHT))
+        self.glow_target = target
+        if target is None:
+            self.animation.stop()
+            self._set_glow(0.0)
+        else:
+            self._animate(0.0, 1.0, GLOW_MS)
+
+    def flash(self, collection_id):
+        """Brief light on a collection, to show where something went."""
+        self.glow_target = collection_id
+        self._animate(0.0, 0.0, FLASH_MS, keys=[(0.2, 1.0)])
 
     def dragEnterEvent(self, e):
         if e.mimeData().hasFormat(MIME_TYPE):
+            self.dragging = True
+            self.viewport().update()
             e.acceptProposedAction()
         else:
             e.ignore()
 
     def dragMoveEvent(self, e):
         accepted, it = self._target(e.position().toPoint())
-        self._set_drop_item(it if accepted else None)
+        if not accepted:
+            self._glow_on(None)
+        else:
+            self._glow_on(it.data(Qt.UserRole) if it is not None else NEW_COLLECTION)
         if accepted and e.mimeData().hasFormat(MIME_TYPE):
             e.acceptProposedAction()
         else:
             e.ignore()
 
+    def _drag_ended(self):
+        self.dragging = False
+        self._glow_on(None)
+
     def dragLeaveEvent(self, e):
-        self._set_drop_item(None)
+        self._drag_ended()
 
     def dropEvent(self, e):
-        self._set_drop_item(None)
+        self._drag_ended()
         accepted, it = self._target(e.position().toPoint())
         refs = decode_items(e.mimeData())
         if not accepted or not refs:
@@ -156,6 +322,28 @@ class PanelList(QListWidget):
             return
         e.acceptProposedAction()
         self.items_dropped.emit(it.data(Qt.UserRole) if it is not None else None, refs)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if not self.dragging and not self.glow:
+            return
+        p = QPainter(self.viewport())
+        p.setRenderHint(QPainter.Antialiasing)
+        area = self._new_area()
+        if self.dragging and area is not None:
+            strength = self.glow if self.glow_target == NEW_COLLECTION else 0.0
+            pen = QPen(_orange(110 + 145 * strength), 1.3, Qt.DashLine)
+            p.setPen(pen)
+            p.setBrush(_orange(45 * strength))
+            p.drawRoundedRect(area.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6)
+            p.drawText(area.adjusted(10, 6, -10, -6), Qt.AlignCenter | Qt.TextWordWrap,
+                       "Soltá acá para crear una colección nueva")
+        it = self._item_of(self.glow_target) if self.glow_target not in (None, NEW_COLLECTION) else None
+        if it is not None and self.glow > 0:
+            p.setPen(QPen(_orange(255 * self.glow), 1.5))
+            p.setBrush(_orange(70 * self.glow))
+            p.drawRoundedRect(QRectF(self.visualItemRect(it)).adjusted(1.5, 1.5, -1.5, -1.5), 5, 5)
+        p.end()
 
 
 class SeekSlider(QSlider):
