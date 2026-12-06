@@ -22,6 +22,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -139,7 +140,7 @@ fun MiniPlayer(player: PlayerState, onOpen: () -> Unit) {
 }
 
 @Composable
-fun NowPlayingScreen(player: PlayerState?, onBack: () -> Unit) {
+fun NowPlayingScreen(player: PlayerState?, onBack: () -> Unit, onQueue: () -> Unit) {
     if (player == null) return
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
@@ -153,7 +154,9 @@ fun NowPlayingScreen(player: PlayerState?, onBack: () -> Unit) {
         }
     }
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Sonando", onBack = onBack)
+        ScreenHeader("Sonando", onBack = onBack) {
+            IconButton(onClick = onQueue) { Icon(Glyphs.Queue, contentDescription = "Cola") }
+        }
         Column(
             Modifier.fillMaxSize().padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -169,9 +172,13 @@ fun NowPlayingScreen(player: PlayerState?, onBack: () -> Unit) {
             } else if (player.format.isNotEmpty()) {
                 Text(player.format, color = Orange, style = MaterialTheme.typography.labelMedium)
             }
+            val seek = remember { SliderState(0f) }
+            LaunchedEffect(position, duration) {
+                if (!dragging) seek.value = if (duration > 0) position.toFloat() / duration else 0f
+            }
             Slider(
-                value = if (dragging) dragValue else if (duration > 0) position.toFloat() / duration else 0f,
-                onValueChange = { dragging = true; dragValue = it },
+                seek,
+                { dragging = true; dragValue = it; seek.value = it },
                 onValueChangeFinished = {
                     player.controller.seekTo((dragValue * duration).toLong())
                     dragging = false

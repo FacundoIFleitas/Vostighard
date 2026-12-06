@@ -186,6 +186,23 @@ def create_app(db_path, cover_cache=CACHE_DIR):
                       dev=Depends(device), con=Depends(db)):
         return playing(lambda: sessions.queue(con, dev["id"], track_ids, next))
 
+    @api.get("/session/queue")
+    def session_queue_view(dev=Depends(device)):
+        try:
+            rows = sessions.view(dev["id"])
+        except KeyError:
+            raise HTTPException(404, "No hay nada sonando")
+        return [{"header": item} if state == "header" else {"track": _track(item), "state": state}
+                for item, state in rows]
+
+    @api.post("/session/jump")
+    def session_jump(track_id: int = Body(embed=True), dev=Depends(device)):
+        return playing(lambda: sessions.jump(dev["id"], track_id))
+
+    @api.post("/session/dequeue")
+    def session_dequeue(track_id: int = Body(embed=True), dev=Depends(device)):
+        return playing(lambda: sessions.dequeue(dev["id"], track_id))
+
     @api.post("/session/listened")
     def session_listened(track_id: int = Body(embed=True), dev=Depends(device), con=Depends(db)):
         playing(lambda: sessions.listened(con, dev["id"], track_id))

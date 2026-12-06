@@ -49,6 +49,8 @@ import io.github.facundoifleitas.vostighard.ui.Muted
 import io.github.facundoifleitas.vostighard.ui.NowPlayingScreen
 import io.github.facundoifleitas.vostighard.ui.Orange
 import io.github.facundoifleitas.vostighard.ui.PairScreen
+import io.github.facundoifleitas.vostighard.ui.QueueScreen
+import io.github.facundoifleitas.vostighard.ui.SearchScreen
 import io.github.facundoifleitas.vostighard.ui.Panel
 import io.github.facundoifleitas.vostighard.ui.Raised
 import io.github.facundoifleitas.vostighard.ui.VostighardTheme
@@ -63,6 +65,8 @@ import kotlinx.serialization.Serializable
 @Serializable data class AlbumRoute(val id: Long)
 @Serializable data class CollectionRoute(val id: Long)
 @Serializable object NowPlayingRoute
+@Serializable object SearchRoute
+@Serializable object QueueRoute
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -121,6 +125,7 @@ private fun Main() {
                 LibraryScreen(
                     onFolder = { nav.navigate(FolderRoute(it.id, it.name)) },
                     onArtist = { nav.navigate(ArtistRoute(it)) },
+                    onSearch = { nav.navigate(SearchRoute) { launchSingleTop = true } },
                     onUnpair = {
                         app.sequencer.value?.stop()
                         app.pairing.forget()
@@ -143,7 +148,14 @@ private fun Main() {
                 AlbumScreen(it.toRoute<AlbumRoute>().id, player, onBack = { nav.popBackStack() },
                     onArtist = { id -> nav.navigate(ArtistRoute(id)) })
             }
-            composable<NowPlayingRoute> { NowPlayingScreen(player, onBack = { nav.popBackStack() }) }
+            composable<NowPlayingRoute> {
+                NowPlayingScreen(player, onBack = { nav.popBackStack() }, onQueue = { nav.navigate(QueueRoute) { launchSingleTop = true } })
+            }
+            composable<QueueRoute> { QueueScreen(player, onBack = { nav.popBackStack() }) }
+            composable<SearchRoute> {
+                SearchScreen(player, onBack = { nav.popBackStack() },
+                    onArtist = { id -> nav.navigate(ArtistRoute(id)) }, onAlbum = { id -> nav.navigate(AlbumRoute(id)) })
+            }
         }
     }
 }

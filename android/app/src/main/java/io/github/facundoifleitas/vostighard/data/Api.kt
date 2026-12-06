@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -97,6 +98,13 @@ data class CollectionDetail(
 data class SessionState(val current: Track? = null, val next: Track? = null, val mode: String, val queued: Int = 0)
 
 @Serializable
+data class SearchResults(val artists: List<NamedArtist>, val albums: List<Album>, val tracks: List<Track>)
+
+/** A row of the queue: a header text, or a track with its state (past, current, next, queued). */
+@Serializable
+data class QueueRow(val header: String? = null, val track: Track? = null, val state: String? = null)
+
+@Serializable
 private data class Refusal(val detail: String = "")
 
 private val json = Json { ignoreUnknownKeys = true }
@@ -131,6 +139,11 @@ class Api(private val server: Server, private val http: OkHttpClient) {
         put("mode", mode)
         trackId?.let { put("track_id", it) }
     })
+    suspend fun search(query: String): SearchResults =
+        call(Request.Builder().url("$base/search".toHttpUrl().newBuilder().addQueryParameter("q", query).build()))
+    suspend fun queueView(): List<QueueRow> = get("session/queue")
+    suspend fun jump(trackId: Long): SessionState = post("session/jump", buildJsonObject { put("track_id", trackId) })
+    suspend fun dequeue(trackId: Long): SessionState = post("session/dequeue", buildJsonObject { put("track_id", trackId) })
     suspend fun next(): SessionState = post("session/next")
     suspend fun previous(): SessionState = post("session/previous")
     suspend fun mode(mode: String): SessionState = post("session/mode", buildJsonObject { put("mode", mode) })

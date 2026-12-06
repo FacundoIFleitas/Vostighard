@@ -115,6 +115,35 @@ class Sessions:
                 session.order.enqueue(tracks)
             return session.state()
 
+    def view(self, device_id):
+        """What the desktop's queue panel shows: [(track or header text, state)]."""
+        session = self.get(device_id)
+        with session.lock:
+            return session.order.view()
+
+    def jump(self, device_id, track_id):
+        """Play a track from the queue or the history now."""
+        session = self.get(device_id)
+        with session.lock:
+            order = session.order
+            queued = next((t for t in order.queue if t["id"] == track_id), None)
+            track = queued or next((t for t in reversed(order.history) if t["id"] == track_id), None)
+            if track is None:
+                track = next((t for t in order.tracks if t["id"] == track_id), None)
+            if track is None:
+                raise SessionError("Ese tema no está en lo que suena")
+            order.jump(track, from_queue=queued is not None)
+            return session.state()
+
+    def dequeue(self, device_id, track_id):
+        session = self.get(device_id)
+        with session.lock:
+            track = next((t for t in session.order.queue if t["id"] == track_id), None)
+            if track is None:
+                raise SessionError("Ese tema no está en la cola")
+            session.order.dequeue(track)
+            return session.state()
+
     def listened(self, con, device_id, track_id):
         """Count a play; in a collection's decay mode, lower its weight like the desktop does."""
         session = self.get(device_id)

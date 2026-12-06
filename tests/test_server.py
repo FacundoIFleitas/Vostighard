@@ -212,3 +212,27 @@ def test_each_device_has_its_own_session(setup):
     start(client, kind="album", id=ids(con, "albums", "title", "Un mañana"), mode="sequential")
     assert other.post("/api/v1/session/next").status_code == 404
     assert TestClient(client.app).post("/api/v1/session/next").status_code == 401
+
+
+def test_queue_view_jump_and_dequeue(setup):
+    client, con, _ = setup
+    album = ids(con, "albums", "title", "Pappo's Blues Vol 1")
+    start(client, kind="album", id=album, mode="sequential")
+    boogie = ids(con, "tracks", "title", "01 - Stratocaster boogie")
+    hansen = ids(con, "tracks", "title", "02 - Hansen")
+    client.post("/api/v1/session/queue", json={"track_ids": [boogie]})
+    rows = client.get("/api/v1/session/queue").json()
+    assert {"header": "En cola"} in rows
+    assert [(r["track"]["title"], r["state"]) for r in rows if "track" in r][:3] == [
+        ("01 - Algo ha cambiado", "current"), ("01 - Stratocaster boogie", "queued"), ("02 - Hansen", "next")]
+    assert all("path" not in r.get("track", {}) for r in rows)
+
+    state = client.post("/api/v1/session/dequeue", json={"track_id": boogie}).json()
+    assert state["queued"] == 0 and state["next"]["id"] == hansen
+    assert client.post("/api/v1/session/dequeue", json={"track_id": boogie}).status_code == 400
+
+    client.post("/api/v1/session/queue", json={"track_ids": [boogie]})
+    state = client.post("/api/v1/session/jump", json={"track_id": boogie}).json()
+    assert state["current"]["id"] == boogie and state["queued"] == 0
+    assert client.post("/api/v1/session/jump", json={"track_id": 9999}).status_code == 400
+    assert TestClient(client.app).get("/api/v1/session/queue").status_code == 401

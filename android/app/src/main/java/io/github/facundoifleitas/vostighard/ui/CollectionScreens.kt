@@ -89,12 +89,12 @@ fun CollectionScreen(collectionId: Long, player: PlayerState?, onBack: () -> Uni
 }
 
 @Composable
-private fun Section(title: String) {
+fun Section(title: String) {
     Text(title, color = Orange, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp))
 }
 
 @Composable
-private fun Entry(cover: String, title: String, detail: String?, onClick: () -> Unit) {
+fun Entry(cover: String, title: String, detail: String?, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

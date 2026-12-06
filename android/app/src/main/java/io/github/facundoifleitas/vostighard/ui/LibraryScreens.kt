@@ -116,13 +116,16 @@ private fun FolderTile(folder: Folder, members: List<Artist>, onClick: () -> Uni
 }
 
 @Composable
-fun LibraryScreen(onFolder: (Folder) -> Unit, onArtist: (Long) -> Unit, onUnpair: () -> Unit) {
+fun LibraryScreen(onFolder: (Folder) -> Unit, onArtist: (Long) -> Unit, onSearch: () -> Unit, onUnpair: () -> Unit) {
     val api = LocalApi.current
     Loaded(Unit, { api.library() }) { library ->
         val loose = library.artists.filter { it.folderId == null }
         Grid {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                ScreenHeader("Artistas", plural(library.artists.size, "artista", "artistas")) { UnpairMenu(onUnpair) }
+                ScreenHeader("Artistas", plural(library.artists.size, "artista", "artistas")) {
+                    IconButton(onClick = onSearch) { Icon(Glyphs.Search, contentDescription = "Buscar") }
+                    UnpairMenu(onUnpair)
+                }
             }
             items(library.folders, key = { "folder-${it.id}" }) { folder ->
                 FolderTile(folder, library.artists.filter { it.folderId == folder.id }) { onFolder(folder) }

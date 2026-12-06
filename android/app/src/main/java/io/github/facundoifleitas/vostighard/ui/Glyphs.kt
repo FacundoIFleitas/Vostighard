@@ -38,6 +38,24 @@ object Glyphs {
         lineTo(4f, 12f); lineTo(12f, 20f); lineTo(13.41f, 18.59f); lineTo(7.83f, 13f); lineTo(20f, 13f); close()
     }
     val More = glyph("more") { dot(12f, 6f); dot(12f, 12f); dot(12f, 18f) }
+    val Search = glyph("search") {
+        // a ring (outer circle minus inner circle) and a handle
+        moveTo(10f, 3f)
+        arcToRelative(7f, 7f, 0f, true, true, 0f, 14f)
+        arcToRelative(7f, 7f, 0f, true, true, 0f, -14f)
+        close()
+        moveTo(10f, 5.2f)
+        arcToRelative(4.8f, 4.8f, 0f, true, false, 0f, 9.6f)
+        arcToRelative(4.8f, 4.8f, 0f, true, false, 0f, -9.6f)
+        close()
+        moveTo(14.6f, 16.2f); lineTo(16.2f, 14.6f); lineTo(21.4f, 19.8f); lineTo(19.8f, 21.4f); close()
+    }
+    val Queue = glyph("queue") {
+        moveTo(3f, 5f); lineTo(16f, 5f); lineTo(16f, 7f); lineTo(3f, 7f); close()
+        moveTo(3f, 10f); lineTo(16f, 10f); lineTo(16f, 12f); lineTo(3f, 12f); close()
+        moveTo(3f, 15f); lineTo(11f, 15f); lineTo(11f, 17f); lineTo(3f, 17f); close()
+        moveTo(14f, 14f); lineTo(21f, 17.5f); lineTo(14f, 21f); close()
+    }
     val Library = glyph("library") {
         moveTo(4f, 4f); lineTo(7f, 4f); lineTo(7f, 20f); lineTo(4f, 20f); close()
         moveTo(9.5f, 4f); lineTo(12.5f, 4f); lineTo(12.5f, 20f); lineTo(9.5f, 20f); close()

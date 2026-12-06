@@ -10,7 +10,11 @@ import io.github.facundoifleitas.vostighard.data.NotPairedException
 import io.github.facundoifleitas.vostighard.data.RefusedException
 import io.github.facundoifleitas.vostighard.data.SessionState
 import io.github.facundoifleitas.vostighard.data.Track
+import android.content.Context
+import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -36,6 +40,11 @@ class Sequencer(private val app: VostighardApp, private val player: Player, priv
     private var heardMs = 0L
     private var lastPosition = 0L
     private val ticker: Job
+    private val saved = app.getSharedPreferences("last_played", Context.MODE_PRIVATE)
+    private val changeCount = MutableStateFlow(0)
+
+    /** Grows after every change of what plays or what is queued, so screens can reload. */
+    val changes: StateFlow<Int> get() = changeCount
 
     val active get() = source != null
 
@@ -44,10 +53,43 @@ class Sequencer(private val app: VostighardApp, private val player: Player, priv
         ticker = scope.launch {
             while (isActive) {
                 checkListened()
+                remember()
                 delay(1000)
             }
         }
+        restore()
     }
+
+    /** Like the desktop: what played last is loaded again, paused at the same second. */
+    private fun restore() {
+        val kind = saved.getString("kind", null) ?: return
+        val id = saved.getLong("id", 0)
+        val trackId = saved.getLong("track", 0)
+        val position = saved.getLong("position", 0)
+        run(quiet = true) {
+            val state = it.start(kind, id, app.playMode.value, trackId)
+            if (player.mediaItemCount > 0) return@run   // something started meanwhile
+            source = Source(kind, id)
+            val items = listOfNotNull(state.current, state.next).map { t -> t.toMediaItem(it) }
+            player.setMediaItems(items, 0, position)
+            player.prepare()
+        }
+    }
+
+    private fun remember() {
+        val from = source ?: return
+        val trackId = player.currentMediaItem?.mediaId?.toLongOrNull() ?: return
+        saved.edit {
+            putString("kind", from.kind)
+            putLong("id", from.id)
+            putLong("track", trackId)
+            putLong("position", player.currentPosition)
+        }
+    }
+
+    fun jump(trackId: Long) = run { load(it, session(it) { api -> api.jump(trackId) }) }
+
+    fun dequeue(trackId: Long) = run { replaceNext(it, session(it) { api -> api.dequeue(trackId) }.next) }
 
     private fun api(): Api? = app.pairing.current.value?.let { Api(it, app.http) }
 
@@ -90,6 +132,7 @@ class Sequencer(private val app: VostighardApp, private val player: Player, priv
 
     fun stop() {
         source = null
+        saved.edit { clear() }
         player.stop()
         player.clearMediaItems()
     }
@@ -135,23 +178,28 @@ class Sequencer(private val app: VostighardApp, private val player: Player, priv
         call(api)
     }
 
-    /** One request to the PC at a time, in order; errors become a short notice. */
-    private fun run(block: suspend (Api) -> Unit) {
+    /** One request to the PC at a time, in order; errors become a short notice unless quiet. */
+    private fun run(quiet: Boolean = false, block: suspend (Api) -> Unit) {
         scope.launch {
             val api = api() ?: return@launch
             lock.withLock {
                 try {
                     block(api)
+                    changeCount.value++
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: NotPairedException) {
-                    app.notify("La PC ya no reconoce este celular")
-                } catch (e: RefusedException) {
-                    app.notify(e.message ?: "La PC rechazó el pedido")
                 } catch (e: IOException) {
-                    app.notify("No se puede conectar con la PC")
+                    if (!quiet) report(e)
                 }
             }
+        }
+    }
+
+    private fun report(e: IOException) {
+        when (e) {
+            is NotPairedException -> app.notify("La PC ya no reconoce este celular")
+            is RefusedException -> app.notify(e.message ?: "La PC rechazó el pedido")
+            else -> app.notify("No se puede conectar con la PC")
         }
     }
 
