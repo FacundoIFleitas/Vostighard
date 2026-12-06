@@ -13,12 +13,13 @@ from core import __version__
 
 PROJECT = Path(__file__).resolve().parent.parent
 DIST = PROJECT / "dist"
-CODE = ["core", "player", "ui", "tools", "assets", "main.py", "import_library.py", "LICENSE", "README.md"]
+CODE = ["core", "player", "ui", "server", "tools", "assets", "main.py", "import_library.py", "LICENSE", "README.md"]
 DEPENDS = [
     "python3 (>= 3.11)", "libmpv2", "python3-mpv", "python3-mutagen", "python3-dbus-next",
     "python3-pyside6.qtcore", "python3-pyside6.qtgui", "python3-pyside6.qtwidgets",
     "qt6-svg-plugins", "qt6-image-formats-plugins",
 ]
+RECOMMENDS = ["python3-fastapi", "python3-uvicorn", "python3-qrcode"]   # only for the phone server
 
 CONTROL = f"""Package: vostighard
 Version: {__version__}
@@ -26,6 +27,7 @@ Section: sound
 Priority: optional
 Architecture: all
 Depends: {", ".join(DEPENDS)}
+Recommends: {", ".join(RECOMMENDS)}
 Maintainer: Facundo Fleitas <noreply@users.noreply.github.com>
 Homepage: https://github.com/FacundoIFleitas/Vostighard
 Description: Gestor y reproductor de música con colecciones

@@ -169,6 +169,7 @@ Se ejecutan desde la carpeta del proyecto con `.venv/bin/python -m tools.<nombre
 | Herramienta | Para qué sirve |
 |---|---|
 | `install_desktop` | Agrega Vostighard al menú de aplicaciones (instalación desde el código) |
+| `install_server` | Deja corriendo el servidor para el celular y lo publica en tu red de Tailscale (en desarrollo) |
 | `build_deb` | Arma el paquete `.deb` en la carpeta `dist/` |
 | `restore_backup [n]` | Lista o restaura copias de seguridad |
 | `export_collections [archivo.json]` | Exporta las colecciones a JSON |

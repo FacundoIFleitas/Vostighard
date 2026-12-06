@@ -88,6 +88,14 @@ CREATE TABLE IF NOT EXISTS artist_folder_members (
     folder_id INTEGER NOT NULL REFERENCES artist_folders(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS devices (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created    REAL NOT NULL,
+    last_seen  REAL
+);
+
 CREATE INDEX IF NOT EXISTS idx_albums_artist ON albums(artist_id);
 CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album_id);
 """
