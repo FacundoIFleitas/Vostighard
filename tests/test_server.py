@@ -248,3 +248,106 @@ def test_playing_tracks_carry_their_normalization_gains(setup):
     assert state["current"]["track_gain"] == -6.0
     assert state["current"]["album_gain"] == -6.0
     assert state["next"]["id"] == second and state["next"]["track_gain"] is None
+
+
+class FakeDesktop:
+    def __init__(self, con):
+        self.first = con.execute("SELECT id FROM tracks ORDER BY id").fetchone()[0]
+        self.calls, self.open = [], False
+
+    def call(self, name, args=None):
+        from server.desktop import DesktopClosed, DesktopError
+        if not self.open:
+            raise DesktopClosed()
+        self.calls.append((name, args))
+        if name == "mode" and args["mode"] == "loud":
+            raise DesktopError("Modo desconocido")
+        first = self.first
+        if name == "view":
+            return {"rows": [{"header": "En cola"}, {"track_id": first, "state": "queued"}]}
+        return {"track_id": first, "paused": False, "volume": 40}
+
+
+@pytest.fixture
+def remote(tmp_path, library):
+    db = tmp_path / "r.db"
+    con = connect(db)
+    import_library(con, library)
+    fake = FakeDesktop(con)
+    client = TestClient(create_app(db, cover_cache=tmp_path / "covers", desktop=fake))
+    client.headers["Authorization"] = f"Bearer {devices.pair(con, 'Celular')}"
+    return client, fake
+
+
+def test_remote_says_when_the_pc_app_is_closed(remote):
+    client, fake = remote
+    reply = client.get("/api/v1/remote")
+    assert reply.status_code == 503 and "no tiene Vostighard abierto" in reply.json()["detail"]
+
+
+def test_remote_commands_reach_the_desktop(remote):
+    client, fake = remote
+    fake.open = True
+    state = client.post("/api/v1/remote/play", json={"kind": "album", "id": 1, "mode": "sequential"}).json()
+    assert state["track"]["title"] and "path" not in state["track"]
+    client.post("/api/v1/remote/next")
+    client.post("/api/v1/remote/volume", json={"value": 70})
+    assert client.post("/api/v1/remote/volume", json={"value": 170}).status_code == 422
+    assert [c[0] for c in fake.calls] == ["play", "next", "volume"]
+    assert fake.calls[0][1] == {"kind": "album", "id": 1, "mode": "sequential", "track_id": None}
+    rows = client.get("/api/v1/remote/queue").json()
+    assert rows[0] == {"header": "En cola"} and rows[1]["state"] == "queued" and rows[1]["track"]["id"]
+    reply = client.post("/api/v1/remote/mode", json={"mode": "loud"})
+    assert reply.status_code == 400 and reply.json()["detail"] == "Modo desconocido"
+
+
+def test_remote_needs_a_paired_device(remote):
+    client, fake = remote
+    fake.open = True
+    del client.headers["Authorization"]
+    assert client.get("/api/v1/remote").status_code == 401
+    assert client.post("/api/v1/remote/open").status_code == 401
+    assert fake.calls == []
+
+
+def test_desktop_link_over_a_private_dbus(tmp_path):
+    import asyncio
+    import json
+    import subprocess
+    import threading
+    pytest.importorskip("dbus_next")
+    from dbus_next.aio import MessageBus
+    from player import remote as rem
+    from server.desktop import Desktop, DesktopClosed, DesktopError
+
+    daemon = subprocess.Popen(["dbus-daemon", "--session", "--print-address=1", "--nofork"],
+                              stdout=subprocess.PIPE, text=True)
+    address = daemon.stdout.readline().strip()
+    try:
+        link = Desktop(bus_address=address)
+        with pytest.raises(DesktopClosed):
+            link.call("state")
+
+        async def handler(name, args):
+            if name == "mode":
+                raise ValueError("Modo desconocido")
+            return {"echo": name, "args": args}
+
+        ready = threading.Event()
+
+        async def serve():
+            bus = await MessageBus(bus_address=address).connect()
+            bus.export(rem.OBJECT_PATH, rem.RemoteInterface(handler))
+            await bus.request_name(rem.BUS_NAME)
+            ready.set()
+            await asyncio.sleep(10)
+
+        threading.Thread(target=lambda: asyncio.run(serve()), daemon=True).start()
+        assert ready.wait(5)
+        assert link.call("seek", {"seconds": 3}) == {"echo": "seek", "args": {"seconds": 3}}
+        with pytest.raises(DesktopError, match="Modo desconocido"):
+            link.call("mode", {"mode": "x"})
+        assert link.is_open()
+    finally:
+        daemon.terminate()
+        daemon.wait()

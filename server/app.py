@@ -10,8 +10,10 @@ from core import folders as fo
 from core import loudness
 from core.database import connect
 from core.search import search
+from core.sources import tracks_by_ids
 from server import API_VERSION, devices
 from server.covers import CACHE_DIR, thumbnail
+from server.desktop import Desktop, DesktopClosed, DesktopError
 from server.sessions import SessionError, Sessions
 
 MEDIA_TYPES = {
@@ -48,7 +50,7 @@ def open_db(db_path):
     return con
 
 
-def create_app(db_path, cover_cache=CACHE_DIR):
+def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
     connect(db_path).close()   # creates or migrates the schema once
 
     def db():
@@ -214,6 +216,83 @@ def create_app(db_path, cover_cache=CACHE_DIR):
     def session_listened(track_id: int = Body(embed=True), dev=Depends(device), con=Depends(db)):
         playing(con, lambda: sessions.listened(con, dev["id"], track_id))
         return {"ok": True}
+
+    # ----- remote control of the desktop app -----
+
+    desktop = desktop or Desktop()
+
+    def pc(con, name, args=None):
+        """A command for the desktop app; replies with what the PC is playing."""
+        try:
+            state = desktop.call(name, args)
+        except DesktopClosed:
+            raise HTTPException(503, "La PC no tiene Vostighard abierto")
+        except DesktopError as e:
+            raise HTTPException(400, str(e))
+        if "rows" in state:
+            return state
+        t = state.get("track_id") and col.track(con, state["track_id"])
+        return {**state, "track": _track(t) if t else None}
+
+    @api.get("/remote")
+    def remote_state(con=Depends(db)):
+        return pc(con, "state")
+
+    @api.post("/remote/open")
+    def remote_open():
+        try:
+            desktop.open()
+        except DesktopError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
+    @api.post("/remote/play")
+    def remote_play(kind: str = Body(), id: int = Body(), mode: str | None = Body(None),
+                    track_id: int | None = Body(None), con=Depends(db)):
+        return pc(con, "play", {"kind": kind, "id": id, "mode": mode, "track_id": track_id})
+
+    def simple(command):
+        def endpoint(con=Depends(db)):
+            return pc(con, command)
+        return endpoint
+
+    for command in ("toggle", "pause", "resume", "next", "previous"):
+        api.add_api_route(f"/remote/{command}", simple(command), methods=["POST"])
+
+    @api.post("/remote/seek")
+    def remote_seek(seconds: float = Body(embed=True), con=Depends(db)):
+        return pc(con, "seek", {"seconds": seconds})
+
+    @api.post("/remote/mode")
+    def remote_mode(mode: str = Body(embed=True), con=Depends(db)):
+        return pc(con, "mode", {"mode": mode})
+
+    @api.post("/remote/queue")
+    def remote_queue(track_ids: list[int] = Body(max_length=5000), next: bool = Body(False), con=Depends(db)):
+        return pc(con, "queue", {"track_ids": track_ids, "next": next})
+
+    @api.get("/remote/queue")
+    def remote_queue_view(con=Depends(db)):
+        rows = pc(con, "view")["rows"]
+        tracks = {t["id"]: t for t in tracks_by_ids(con, [r["track_id"] for r in rows if "track_id" in r])}
+        return [{"header": r["header"]} if "header" in r else {"track": _track(tracks[r["track_id"]]), "state": r["state"]}
+                for r in rows if "header" in r or r["track_id"] in tracks]
+
+    @api.post("/remote/jump")
+    def remote_jump(track_id: int = Body(embed=True), con=Depends(db)):
+        return pc(con, "jump", {"track_id": track_id})
+
+    @api.post("/remote/dequeue")
+    def remote_dequeue(track_id: int = Body(embed=True), con=Depends(db)):
+        return pc(con, "dequeue", {"track_id": track_id})
+
+    @api.post("/remote/volume")
+    def remote_volume(value: int = Body(embed=True, ge=0, le=100), con=Depends(db)):
+        return pc(con, "volume", {"value": value})
+
+    @api.post("/remote/bit_perfect")
+    def remote_bit_perfect(on: bool = Body(embed=True), con=Depends(db)):
+        return pc(con, "bit_perfect", {"on": on})
 
     app.include_router(api)
     return app
