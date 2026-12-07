@@ -5,20 +5,12 @@ import threading
 import time
 
 from core import collection as col
-from core import folders as fo
 from core import stats, weights
+from core.sources import SOURCES
 from core.modes import MODES, DecayShuffle
 from player.play_order import PlayOrder
 
 IDLE_SECONDS = 12 * 3600   # a session nobody touched for this long is forgotten
-
-SOURCES = {
-    "collection": col.tracks,
-    "album": col.tracks_of_album,
-    "artist": col.tracks_of_artist,
-    "folder": fo.tracks,
-}
-
 
 class SessionError(Exception):
     pass

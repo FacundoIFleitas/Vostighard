@@ -9,6 +9,7 @@ from dbus_next.service import ServiceInterface, dbus_property, method
 from PySide6.QtCore import QObject, Signal
 
 from core.covers import album_cover
+from player import remote
 
 BUS_NAME = "org.mpris.MediaPlayer2.vostighard"
 OBJECT_PATH = "/org/mpris/MediaPlayer2"
@@ -171,8 +172,9 @@ class Mpris(QObject):
     toggle = Signal()
     raise_window = Signal()
 
-    def __init__(self):
+    def __init__(self, remote_handler=None):
         super().__init__()
+        self.remote_handler = remote_handler   # the phone server's remote control, on the same bus
         self.loop = None
         self.player = _Player(self)
         self.error = None
@@ -192,6 +194,9 @@ class Mpris(QObject):
         bus.export(OBJECT_PATH, _Root(self))
         bus.export(OBJECT_PATH, self.player)
         await bus.request_name(BUS_NAME)
+        if self.remote_handler is not None:
+            bus.export(remote.OBJECT_PATH, remote.RemoteInterface(self.remote_handler))
+            await bus.request_name(remote.BUS_NAME)
         await asyncio.Future()
 
     def _call(self, fn, *args):
