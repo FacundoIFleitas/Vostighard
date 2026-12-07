@@ -49,6 +49,7 @@ import io.github.facundoifleitas.vostighard.data.Album
 import io.github.facundoifleitas.vostighard.data.AlbumDetail
 import io.github.facundoifleitas.vostighard.data.Artist
 import io.github.facundoifleitas.vostighard.data.Folder
+import io.github.facundoifleitas.vostighard.data.SourceRef
 import io.github.facundoifleitas.vostighard.data.Track
 import io.github.facundoifleitas.vostighard.playback.NORMALIZATION_MODES
 import io.github.facundoifleitas.vostighard.playback.Output
@@ -225,6 +226,7 @@ fun ArtistScreen(artistId: Long, onBack: () -> Unit, onAlbum: (Long) -> Unit) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(plural(artist.albums.size, "álbum", "álbumes"), color = Muted)
                             PlayButton("artist", artist.id)
+                            AddToCollectionButton(SourceRef("artist", artist.id), artist.name)
                         }
                     }
                 }
@@ -258,10 +260,14 @@ fun AlbumScreen(albumId: Long, player: PlayerState?, onBack: () -> Unit, onArtis
 /** A track: tap plays it (with what start() says), long press offers the queue. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TrackRow(track: Track, number: String, player: PlayerState?, detail: String? = null, start: (Output) -> Unit) {
+fun TrackRow(
+    track: Track, number: String, player: PlayerState?, detail: String? = null,
+    takeOut: (() -> Unit)? = null, start: (Output) -> Unit,
+) {
     val app = app()
     val output by app.output.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
     val playing = player?.mediaId == track.id.toString()
     Box {
         Row(
@@ -292,8 +298,19 @@ fun TrackRow(track: Track, number: String, player: PlayerState?, detail: String?
                 menu = false
                 output?.queue(listOf(track.id), playNext = false)
             })
+            DropdownMenuItem(text = { Text("Agregar a una colección…") }, onClick = {
+                menu = false
+                adding = true
+            })
+            if (takeOut != null) {
+                DropdownMenuItem(text = { Text("Quitar de la colección") }, onClick = {
+                    menu = false
+                    takeOut()
+                })
+            }
         }
     }
+    if (adding) AddToCollectionDialog(listOf(SourceRef("track", track.id)), "${track.title} · ${track.artist}") { adding = false }
 }
 
 /** Plays an album, artist, folder or collection in the chosen mode. */
@@ -328,6 +345,7 @@ private fun AlbumHeader(album: AlbumDetail, onBack: () -> Unit, onArtist: (Long)
                 )
                 Spacer(Modifier.height(4.dp))
                 PlayButton("album", album.id)
+                AddToCollectionButton(SourceRef("album", album.id), "${album.title} · ${album.artist}")
             }
         }
     }

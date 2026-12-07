@@ -45,6 +45,7 @@ import io.github.facundoifleitas.vostighard.ui.Glyphs
 import io.github.facundoifleitas.vostighard.ui.LibraryScreen
 import io.github.facundoifleitas.vostighard.ui.LocalApi
 import io.github.facundoifleitas.vostighard.ui.MiniPlayer
+import io.github.facundoifleitas.vostighard.ui.MostPlayedScreen
 import io.github.facundoifleitas.vostighard.ui.Muted
 import io.github.facundoifleitas.vostighard.ui.NowPlayingScreen
 import io.github.facundoifleitas.vostighard.ui.Orange
@@ -67,6 +68,7 @@ import kotlinx.serialization.Serializable
 @Serializable object NowPlayingRoute
 @Serializable object SearchRoute
 @Serializable object QueueRoute
+@Serializable object MostPlayedRoute
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -105,7 +107,8 @@ private fun Main() {
     val onNowPlaying = destination?.hasRoute<NowPlayingRoute>() == true
     var tab by rememberSaveable { mutableStateOf("library") }
     when {
-        destination?.hasRoute<CollectionsRoute>() == true || destination?.hasRoute<CollectionRoute>() == true -> tab = "collections"
+        destination?.hasRoute<CollectionsRoute>() == true || destination?.hasRoute<CollectionRoute>() == true ||
+            destination?.hasRoute<MostPlayedRoute>() == true -> tab = "collections"
         destination?.hasRoute<LibraryRoute>() == true || destination?.hasRoute<FolderRoute>() == true -> tab = "library"
     }
     Scaffold(
@@ -132,7 +135,10 @@ private fun Main() {
                     },
                 )
             }
-            composable<CollectionsRoute> { CollectionsScreen(onOpen = { nav.navigate(CollectionRoute(it)) }) }
+            composable<CollectionsRoute> {
+                CollectionsScreen(onOpen = { nav.navigate(CollectionRoute(it)) }, onMostPlayed = { nav.navigate(MostPlayedRoute) })
+            }
+            composable<MostPlayedRoute> { MostPlayedScreen(player, onBack = { nav.popBackStack() }) }
             composable<CollectionRoute> {
                 CollectionScreen(it.toRoute<CollectionRoute>().id, player, onBack = { nav.popBackStack() },
                     onArtist = { id -> nav.navigate(ArtistRoute(id)) }, onAlbum = { id -> nav.navigate(AlbumRoute(id)) })

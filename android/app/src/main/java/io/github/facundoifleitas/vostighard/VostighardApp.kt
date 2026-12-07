@@ -12,6 +12,9 @@ import io.github.facundoifleitas.vostighard.playback.Output
 import io.github.facundoifleitas.vostighard.playback.PHONE
 import io.github.facundoifleitas.vostighard.playback.PcPlayer
 import io.github.facundoifleitas.vostighard.playback.Sequencer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -32,6 +35,12 @@ class VostighardApp : Application(), SingletonImageLoader.Factory {
             .readTimeout(30, TimeUnit.SECONDS)
             .build()
     }
+
+    /** For work that should outlive a screen, like an edit sent to the PC. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /** Bumped after the phone edits a collection, so the screens showing them reload. */
+    val collectionEdits = MutableStateFlow(0)
 
     /** Set while the playback service runs (same process). */
     val sequencer = MutableStateFlow<Sequencer?>(null)

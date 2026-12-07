@@ -131,6 +131,25 @@ data class SourceRef(val kind: String, val id: Long)
 @Serializable
 data class Handoff(val session: SessionState, val position: Double, val playing: Boolean, val source: SourceRef)
 
+/** What adding to a collection would repeat, to ask first like the PC does. */
+@Serializable
+data class AddCheck(
+    val adding: Int,
+    val already: Int,
+    @SerialName("same_name") val sameName: Int,
+    val direct: Boolean,
+    @SerialName("nothing_new") val nothingNew: Boolean,
+)
+
+@Serializable
+data class Added(val added: Int = 0, val name: String)
+
+@Serializable
+data class NamedCollection(val id: Long, val name: String)
+
+@Serializable
+data class Played(val track: Track, val plays: Int)
+
 @Serializable
 private data class Refusal(val detail: String = "")
 
@@ -159,6 +178,27 @@ class Api(private val server: Server, private val http: OkHttpClient) {
     suspend fun album(id: Long): AlbumDetail = get("albums/$id")
     suspend fun collections(): List<CollectionSummary> = get("collections")
     suspend fun collection(id: Long): CollectionDetail = get("collections/$id")
+
+    suspend fun createCollection(name: String): NamedCollection = post("collections", buildJsonObject { put("name", name) })
+    suspend fun checkAdding(collectionId: Long, refs: List<SourceRef>): AddCheck =
+        post("collections/$collectionId/check", buildJsonObject { put("refs", refsJson(refs)) })
+    suspend fun addToCollection(collectionId: Long, refs: List<SourceRef>, skipRepeated: Boolean): Added =
+        post("collections/$collectionId/add", buildJsonObject {
+            put("refs", refsJson(refs))
+            put("skip_repeated", skipRepeated)
+        })
+    suspend fun takeOut(collectionId: Long, ref: SourceRef): Added = post("collections/$collectionId/take_out", buildJsonObject {
+        put("kind", ref.kind)
+        put("id", ref.id)
+    })
+    suspend fun mostPlayed(): List<Played> = get("most_played")
+
+    private fun refsJson(refs: List<SourceRef>) = JsonArray(refs.map {
+        buildJsonObject {
+            put("kind", it.kind)
+            put("id", it.id)
+        }
+    })
 
     suspend fun start(kind: String, id: Long, mode: String, trackId: Long?): SessionState = post("session", buildJsonObject {
         put("kind", kind)
