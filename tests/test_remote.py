@@ -127,3 +127,11 @@ def test_a_pool_from_a_collection_keeps_counting_for_it(window):
     state = window.remote.handle("play", {"kind": "tracks", "track_ids": pool, "track_id": pool[0], "mode": "decay",
                                           "position": 0.5, "paused": True, "collection_id": window.cid})
     assert state["collection_id"] == window.cid and state["mode"] == "decay"
+
+
+def test_the_phone_editing_a_collection_refreshes_the_pc(window):
+    cid = col.create(window.con, "Desde el celular")
+    window.remote.handle("collections_changed", {"id": None})
+    names = [window.panel.item(i).text() for i in range(window.panel.count())]
+    assert "Desde el celular" in names
+    window.remote.handle("collections_changed", {"id": cid})

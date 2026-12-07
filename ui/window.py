@@ -534,7 +534,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
                 return False
         name = col.name_of(self.con, cid)
         adding, already, same_name = col.overlap(self.con, cid, refs)
-        leave_out = []
+        skip = False
         if already or same_name:
             self.panel.flash(cid)
             self._pause(ASK_DELAY_MS)   # let the drop animation end before the question
@@ -542,22 +542,14 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             if choice is None:
                 return False
             if choice == "skip":
-                refs = col.missing_refs(self.con, cid, refs)
-                leave_out = [new for new, _ in same_name]
-                if not refs:
+                skip = True
+                if not col.missing_refs(self.con, cid, refs):
                     self.toast.show_text(f"No se agregó nada: ya estaba todo en «{name}»")
                     return False
-        before = len(col.tracks(self.con, cid))
-        for kind, item_id in refs:
-            col.add(self.con, cid, kind, item_id)
-            col.include_inside(self.con, cid, kind, item_id)
-        col.absorb(self.con, cid, refs)
-        for t in leave_out:
-            col.take_out(self.con, cid, "track", t["id"])
+        added = col.add_refs(self.con, cid, refs, skip_repeated=skip)
         self._refresh_panel(self._panel_id())
         self._collection_changed(cid)
         self.panel.flash(cid)
-        added = len(col.tracks(self.con, cid)) - before
         if added:
             self.toast.show_text(f"{plural(added, 'tema agregado', 'temas agregados')} a «{name}»")
         else:

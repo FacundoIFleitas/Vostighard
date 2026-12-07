@@ -309,3 +309,22 @@ def absorb(con, collection_id, refs):
             con.execute("DELETE FROM collection_items WHERE collection_id = ? AND kind = 'track' "
                         "AND item_id IN (SELECT id FROM tracks WHERE album_id = ?)", (collection_id, item_id))
     con.commit()
+
+
+def add_refs(con, collection_id, refs, skip_repeated=False):
+    """Add refs [(kind, id)]; with skip_repeated, only what is not there yet (by file, or by
+    artist and title from another disc). Returns how many tracks the collection gained."""
+    leave_out = []
+    if skip_repeated:
+        _adding, _already, same_name = overlap(con, collection_id, refs)
+        refs = missing_refs(con, collection_id, refs)
+        leave_out = [new for new, _ in same_name]
+    before = len(tracks(con, collection_id))
+    for kind, item_id in refs:
+        add(con, collection_id, kind, item_id)
+        include_inside(con, collection_id, kind, item_id)
+    absorb(con, collection_id, refs)
+    for t in leave_out:
+        take_out(con, collection_id, "track", t["id"])
+    con.commit()
+    return len(tracks(con, collection_id)) - before

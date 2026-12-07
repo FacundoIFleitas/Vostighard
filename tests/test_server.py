@@ -380,3 +380,55 @@ def test_handoff_between_phone_and_pc(remote):
     assert reply["source"] == {"kind": "album", "id": album_id}
     assert fake.calls[-1][0] == "pause"
     assert client.post("/api/v1/session/next").json()["current"]["id"] == ids[0]
+
+
+def test_collections_are_edited_from_the_phone_and_the_pc_hears_of_it(remote):
+    client, fake = remote
+    fake.open = True
+    library = client.get("/api/v1/library").json()
+    artist = library["artists"][0]["id"]
+    albums = client.get(f"/api/v1/artists/{artist}").json()["albums"]
+    tracks = client.get(f"/api/v1/albums/{albums[0]['id']}").json()["tracks"]
+
+    assert client.post("/api/v1/collections", json={"name": "  "}).status_code == 400
+    new = client.post("/api/v1/collections", json={"name": "Viaje"}).json()
+    assert new["name"] == "Viaje" and ("collections_changed", {"id": None}) in fake.calls
+    cid = new["id"]
+
+    album_ref = {"kind": "album", "id": albums[0]["id"]}
+    assert client.post(f"/api/v1/collections/{cid}/check", json={"refs": [album_ref]}).json()["already"] == 0
+    added = client.post(f"/api/v1/collections/{cid}/add", json={"refs": [album_ref]}).json()
+    assert added == {"added": len(tracks), "name": "Viaje"}
+    assert fake.calls[-1] == ("collections_changed", {"id": cid})
+
+    check = client.post(f"/api/v1/collections/{cid}/check", json={"refs": [{"kind": "track", "id": tracks[0]["id"]}]}).json()
+    assert check["already"] == 1 and check["nothing_new"] and not check["direct"]
+    artist_ref = {"kind": "artist", "id": artist}
+    again = client.post(f"/api/v1/collections/{cid}/add", json={"refs": [artist_ref], "skip_repeated": True}).json()
+    assert again["added"] == sum(len(client.get(f"/api/v1/albums/{a['id']}").json()["tracks"]) for a in albums) - len(tracks)
+
+    client.post(f"/api/v1/collections/{cid}/take_out", json={"kind": "track", "id": tracks[0]["id"]})
+    detail = client.get(f"/api/v1/collections/{cid}").json()
+    assert {"kind": "track", "id": tracks[0]["id"]} in detail["excluded"]
+    assert client.post(f"/api/v1/collections/{cid}/add", json={"refs": [{"kind": "album", "id": 99999}]}).status_code == 400
+    assert client.post("/api/v1/collections/99999/add", json={"refs": [album_ref]}).status_code == 404
+
+
+def test_editing_collections_works_with_the_pc_app_closed(remote):
+    client, fake = remote
+    cid = client.post("/api/v1/collections", json={"name": "Sin PC"}).json()["id"]
+    artist = client.get("/api/v1/library").json()["artists"][0]["id"]
+    assert client.post(f"/api/v1/collections/{cid}/add", json={"refs": [{"kind": "artist", "id": artist}]}).json()["added"] > 0
+
+
+def test_most_played_can_be_listed_and_played(setup):
+    from core import stats
+    client, con, _ = setup
+    ids = [r[0] for r in con.execute("SELECT id FROM tracks ORDER BY id LIMIT 3")]
+    for _ in range(3):
+        stats.record(con, ids[2])
+    stats.record(con, ids[0])
+    rows = client.get("/api/v1/most_played").json()
+    assert [(r["track"]["id"], r["plays"]) for r in rows] == [(ids[2], 3), (ids[0], 1)]
+    state = start(client, kind="most_played", id=0, mode="sequential")
+    assert state["current"]["id"] == ids[2] and state["next"]["id"] == ids[0]

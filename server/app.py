@@ -10,6 +10,7 @@ from core import folders as fo
 from core import loudness
 from core.database import connect
 from core.search import search
+from core import sources, stats
 from core.sources import tracks_by_ids
 from server import API_VERSION, devices
 from server.covers import CACHE_DIR, thumbnail
@@ -69,6 +70,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
 
     app = FastAPI(title="Vostighard", docs_url=None, redoc_url=None, openapi_url=None)
     sessions = Sessions()
+    desktop = desktop or Desktop()
 
     def playing(con, call):
         """Run a session call; 404 if the device has no session (e.g. the server restarted)."""
@@ -142,6 +144,70 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
             "tracks": [_track(t) for t in tracks],
             "excluded": [{"kind": kind, "id": item_id} for kind, item_id in sorted(col.exclusions(con, collection_id))],
         }
+
+    # ----- editing collections -----
+
+    def tell_desktop(collection_id=None):
+        """If Vostighard is open on the PC, it shows the change at once."""
+        try:
+            desktop.call("collections_changed", {"id": collection_id})
+        except (DesktopClosed, DesktopError):
+            pass
+
+    def validated(con, ref):
+        kind, item_id = ref.get("kind"), ref.get("id")
+        if kind not in col.KINDS or not isinstance(item_id, int) or not col.tracks_of(con, kind, item_id):
+            raise HTTPException(400, "No existe lo que querés agregar")
+        return kind, item_id
+
+    def existing(con, collection_id):
+        row = con.execute("SELECT name FROM collections WHERE id = ?", (collection_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "No existe esa colección")
+        return row["name"]
+
+    @api.post("/collections")
+    def new_collection(name: str = Body(embed=True, max_length=100), con=Depends(db)):
+        name = name.strip()
+        if not name:
+            raise HTTPException(400, "Poné un nombre")
+        collection_id = col.create(con, name)
+        tell_desktop()
+        return {"id": collection_id, "name": name}
+
+    @api.post("/collections/{collection_id}/check")
+    def check_adding(collection_id: int, refs: list[dict] = Body(embed=True, max_length=500), con=Depends(db)):
+        """What adding refs would repeat, so the phone can ask like the desktop does."""
+        existing(con, collection_id)
+        refs = [validated(con, r) for r in refs]
+        adding, already, same_name = col.overlap(con, collection_id, refs)
+        return {"adding": len(adding), "already": len(already), "same_name": len(same_name),
+                "direct": all(col.is_direct(con, collection_id, *r) for r in refs),
+                "nothing_new": not col.missing_refs(con, collection_id, refs)}
+
+    @api.post("/collections/{collection_id}/add")
+    def add_to_collection(collection_id: int, refs: list[dict] = Body(max_length=500),
+                          skip_repeated: bool = Body(False), con=Depends(db)):
+        name = existing(con, collection_id)
+        added = col.add_refs(con, collection_id, [validated(con, r) for r in refs], skip_repeated)
+        tell_desktop(collection_id)
+        return {"added": added, "name": name}
+
+    @api.post("/collections/{collection_id}/take_out")
+    def take_out_of_collection(collection_id: int, kind: str = Body(), id: int = Body(), con=Depends(db)):
+        name = existing(con, collection_id)
+        if kind not in col.KINDS:
+            raise HTTPException(400, "No existe eso")
+        col.take_out(con, collection_id, kind, id)
+        con.commit()
+        tell_desktop(collection_id)
+        return {"name": name}
+
+    @api.get("/most_played")
+    def most_played(con=Depends(db)):
+        tracks = sources.most_played(con)
+        plays = stats.of_tracks(con, [t["id"] for t in tracks])
+        return [{"track": _track(t), "plays": plays[t["id"]][0]} for t in tracks]
 
     @api.get("/search")
     def find(q: str = Query(max_length=200), con=Depends(db)):
@@ -218,8 +284,6 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         return {"ok": True}
 
     # ----- remote control of the desktop app -----
-
-    desktop = desktop or Desktop()
 
     def pc(con, name, args=None):
         """A command for the desktop app; replies with what the PC is playing."""

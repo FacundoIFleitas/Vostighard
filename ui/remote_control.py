@@ -184,5 +184,11 @@ class RemoteControl(QObject):
     def cmd_bit_perfect(self, on):
         self.w.btn_bit_perfect.setChecked(bool(on))
 
+    def cmd_collections_changed(self, id=None):
+        """The phone edited a collection: show it here too."""
+        self.w._refresh_panel(self.w._panel_id())
+        if id is not None:
+            self.w._collection_changed(id)
+
     def cmd_raise(self):
         self.w._bring_to_front()
