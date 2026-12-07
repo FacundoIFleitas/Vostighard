@@ -51,7 +51,7 @@ import io.github.facundoifleitas.vostighard.data.Artist
 import io.github.facundoifleitas.vostighard.data.Folder
 import io.github.facundoifleitas.vostighard.data.Track
 import io.github.facundoifleitas.vostighard.playback.NORMALIZATION_MODES
-import io.github.facundoifleitas.vostighard.playback.Sequencer
+import io.github.facundoifleitas.vostighard.playback.Output
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -126,6 +126,7 @@ fun LibraryScreen(onFolder: (Folder) -> Unit, onArtist: (Long) -> Unit, onSearch
         Grid {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 ScreenHeader("Artistas", plural(library.artists.size, "artista", "artistas")) {
+                    OutputButton()
                     IconButton(onClick = onSearch) { Icon(Glyphs.Search, contentDescription = "Buscar") }
                     LibraryMenu(onUnpair)
                 }
@@ -257,15 +258,15 @@ fun AlbumScreen(albumId: Long, player: PlayerState?, onBack: () -> Unit, onArtis
 /** A track: tap plays it (with what start() says), long press offers the queue. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun TrackRow(track: Track, number: String, player: PlayerState?, detail: String? = null, start: (Sequencer) -> Unit) {
+fun TrackRow(track: Track, number: String, player: PlayerState?, detail: String? = null, start: (Output) -> Unit) {
     val app = app()
-    val sequencer by app.sequencer.collectAsStateWithLifecycle()
+    val output by app.output.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
     val playing = player?.mediaId == track.id.toString()
     Box {
         Row(
             Modifier.fillMaxWidth()
-                .combinedClickable(enabled = sequencer != null, onClick = { sequencer?.let(start) }, onLongClick = { menu = true })
+                .combinedClickable(enabled = output != null, onClick = { output?.let(start) }, onLongClick = { menu = true })
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -285,11 +286,11 @@ fun TrackRow(track: Track, number: String, player: PlayerState?, detail: String?
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("Reproducir a continuación") }, onClick = {
                 menu = false
-                sequencer?.queue(listOf(track.id), playNext = true)
+                output?.queue(listOf(track.id), playNext = true)
             })
             DropdownMenuItem(text = { Text("Agregar a la cola") }, onClick = {
                 menu = false
-                sequencer?.queue(listOf(track.id), playNext = false)
+                output?.queue(listOf(track.id), playNext = false)
             })
         }
     }
@@ -298,8 +299,8 @@ fun TrackRow(track: Track, number: String, player: PlayerState?, detail: String?
 /** Plays an album, artist, folder or collection in the chosen mode. */
 @Composable
 fun PlayButton(kind: String, id: Long, modifier: Modifier = Modifier) {
-    val sequencer by app().sequencer.collectAsStateWithLifecycle()
-    Button(enabled = sequencer != null, onClick = { sequencer?.start(kind, id) }, modifier = modifier) {
+    val output by app().output.collectAsStateWithLifecycle()
+    Button(enabled = output != null, onClick = { output?.start(kind, id) }, modifier = modifier) {
         Icon(Glyphs.Play, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
         Text("Reproducir")

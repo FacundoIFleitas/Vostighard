@@ -31,11 +31,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun CollectionsScreen(onOpen: (Long) -> Unit) {
     val api = LocalApi.current
-    val sequencer by app().sequencer.collectAsStateWithLifecycle()
+    val output by app().output.collectAsStateWithLifecycle()
     Loaded(Unit, { api.collections() }) { collections ->
         LazyColumn(Modifier.fillMaxSize()) {
             item {
-                ScreenHeader("Colecciones", plural(collections.size, "colección", "colecciones"))
+                ScreenHeader("Colecciones", plural(collections.size, "colección", "colecciones")) { OutputButton() }
                 if (collections.isEmpty()) {
                     Text("Todavía no hay colecciones: se crean en la PC.", color = Muted, modifier = Modifier.padding(16.dp))
                 }
@@ -51,7 +51,7 @@ fun CollectionsScreen(onOpen: (Long) -> Unit) {
                     }
                     Box(
                         Modifier.size(44.dp).clip(CircleShape).background(Orange)
-                            .clickable(enabled = sequencer != null && c.tracks > 0) { sequencer?.start("collection", c.id) },
+                            .clickable(enabled = output != null && c.tracks > 0) { output?.start("collection", c.id) },
                         contentAlignment = Alignment.Center,
                     ) { Icon(Glyphs.Play, contentDescription = "Reproducir ${c.name}", tint = Background, modifier = Modifier.size(24.dp)) }
                 }

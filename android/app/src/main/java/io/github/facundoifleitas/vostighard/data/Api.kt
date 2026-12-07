@@ -27,6 +27,9 @@ class NoSessionException : IOException("No hay nada sonando")
 /** The PC refused the request; message is its explanation, in Spanish. */
 class RefusedException(message: String) : IOException(message)
 
+/** Vostighard is closed on the PC (it can be opened from the phone). */
+class PcClosedException : IOException("La PC no tiene Vostighard abierto")
+
 @Serializable
 data class Me(val device: String)
 
@@ -106,6 +109,21 @@ data class SearchResults(val artists: List<NamedArtist>, val albums: List<Album>
 @Serializable
 data class QueueRow(val header: String? = null, val track: Track? = null, val state: String? = null)
 
+/** What the desktop app is playing, for the phone's remote control. */
+@Serializable
+data class PcState(
+    val track: Track? = null,
+    val position: Double = 0.0,
+    val duration: Double = 0.0,
+    val paused: Boolean = true,
+    val mode: String = "decay",
+    @SerialName("collection_id") val collectionId: Long? = null,
+    val queued: Int = 0,
+    @SerialName("has_next") val hasNext: Boolean = false,
+    @SerialName("bit_perfect") val bitPerfect: Boolean = false,
+    val volume: Int? = null,
+)
+
 @Serializable
 private data class Refusal(val detail: String = "")
 
@@ -157,6 +175,30 @@ class Api(private val server: Server, private val http: OkHttpClient) {
         post<JsonObject>("session/listened", buildJsonObject { put("track_id", trackId) })
     }
 
+    suspend fun pc(): PcState = get("remote")
+    suspend fun openPc() {
+        post<JsonObject>("remote/open")
+    }
+    suspend fun pcPlay(kind: String, id: Long, mode: String?, trackId: Long?): PcState = post("remote/play", buildJsonObject {
+        put("kind", kind)
+        put("id", id)
+        mode?.let { put("mode", it) }
+        trackId?.let { put("track_id", it) }
+    })
+    /** toggle, pause, resume, next or previous. */
+    suspend fun pcCommand(name: String): PcState = post("remote/$name")
+    suspend fun pcSeek(seconds: Double): PcState = post("remote/seek", buildJsonObject { put("seconds", seconds) })
+    suspend fun pcMode(mode: String): PcState = post("remote/mode", buildJsonObject { put("mode", mode) })
+    suspend fun pcQueue(trackIds: List<Long>, playNext: Boolean): PcState = post("remote/queue", buildJsonObject {
+        put("track_ids", JsonArray(trackIds.map { JsonPrimitive(it) }))
+        put("next", playNext)
+    })
+    suspend fun pcQueueView(): List<QueueRow> = get("remote/queue")
+    suspend fun pcJump(trackId: Long): PcState = post("remote/jump", buildJsonObject { put("track_id", trackId) })
+    suspend fun pcDequeue(trackId: Long): PcState = post("remote/dequeue", buildJsonObject { put("track_id", trackId) })
+    suspend fun pcVolume(value: Int): PcState = post("remote/volume", buildJsonObject { put("value", value) })
+    suspend fun pcBitPerfect(on: Boolean): PcState = post("remote/bit_perfect", buildJsonObject { put("on", on) })
+
     fun cover(kind: String, id: Long, size: Int = 320) = "$base/covers/$kind/$id?size=$size"
     fun stream(trackId: Long) = "$base/tracks/$trackId/stream"
 
@@ -172,6 +214,7 @@ class Api(private val server: Server, private val http: OkHttpClient) {
             when {
                 response.code == 401 -> throw NotPairedException()
                 response.code == 404 && request.url.encodedPath.contains("/session") -> throw NoSessionException()
+                response.code == 503 && request.url.encodedPath.contains("/remote") -> throw PcClosedException()
                 response.code == 400 -> throw RefusedException(
                     runCatching { json.decodeFromString<Refusal>(text).detail }.getOrDefault("La PC rechazó el pedido"))
                 !response.isSuccessful -> throw IOException("HTTP ${response.code}")

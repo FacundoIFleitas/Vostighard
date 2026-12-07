@@ -34,7 +34,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import io.github.facundoifleitas.vostighard.data.NoSessionException
 import io.github.facundoifleitas.vostighard.data.QueueRow
 import io.github.facundoifleitas.vostighard.data.SearchResults
 import kotlinx.coroutines.delay
@@ -97,17 +96,11 @@ private fun Results(results: SearchResults, player: PlayerState?, onArtist: (Lon
 @Composable
 fun QueueScreen(player: PlayerState?, onBack: () -> Unit) {
     val api = LocalApi.current
-    val sequencer by app().sequencer.collectAsStateWithLifecycle()
-    val changes by (sequencer?.changes ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0) }).collectAsStateWithLifecycle()
+    val output by app().output.collectAsStateWithLifecycle()
+    val changes by (output?.changes ?: remember { kotlinx.coroutines.flow.MutableStateFlow(0) }).collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Cola", onBack = onBack)
-        Loaded(player?.mediaId to changes, {
-            try {
-                api.queueView()
-            } catch (e: NoSessionException) {
-                emptyList()
-            }
-        }) { rows ->
+        Loaded(Triple(player?.mediaId, changes, output), { output?.queueView(api).orEmpty() }) { rows ->
             if (rows.isEmpty()) {
                 Text("No hay nada sonando.", color = Muted, modifier = Modifier.padding(16.dp))
                 return@Loaded
@@ -122,7 +115,7 @@ fun QueueScreen(player: PlayerState?, onBack: () -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QueueEntry(row: QueueRow) {
-    val sequencer by app().sequencer.collectAsStateWithLifecycle()
+    val output by app().output.collectAsStateWithLifecycle()
     val track = row.track
     if (track == null) {
         Section(row.header.orEmpty())
@@ -136,7 +129,7 @@ private fun QueueEntry(row: QueueRow) {
             Modifier.fillMaxWidth()
                 .combinedClickable(
                     enabled = !current,
-                    onClick = { sequencer?.jump(track.id) },
+                    onClick = { output?.jump(track.id) },
                     onLongClick = { if (row.state == "queued") menu = true },
                 )
                 .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -161,7 +154,7 @@ private fun QueueEntry(row: QueueRow) {
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("Quitar de la cola") }, onClick = {
                 menu = false
-                sequencer?.dequeue(track.id)
+                output?.dequeue(track.id)
             })
         }
     }

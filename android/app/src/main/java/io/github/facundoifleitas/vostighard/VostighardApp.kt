@@ -8,6 +8,9 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import io.github.facundoifleitas.vostighard.data.AuthInterceptor
 import io.github.facundoifleitas.vostighard.data.Pairing
+import io.github.facundoifleitas.vostighard.playback.Output
+import io.github.facundoifleitas.vostighard.playback.PHONE
+import io.github.facundoifleitas.vostighard.playback.PcPlayer
 import io.github.facundoifleitas.vostighard.playback.Sequencer
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +35,20 @@ class VostighardApp : Application(), SingletonImageLoader.Factory {
 
     /** Set while the playback service runs (same process). */
     val sequencer = MutableStateFlow<Sequencer?>(null)
+    val pc = MutableStateFlow<PcPlayer?>(null)
+
+    /** Where the buttons act: the phone's sequencer or the PC; null until the service runs. */
+    val output = MutableStateFlow<Output?>(null)
+
+    private val outputState by lazy {
+        MutableStateFlow(getSharedPreferences("player", MODE_PRIVATE).getString("output", PHONE) ?: PHONE)
+    }
+    val outputKind: StateFlow<String> get() = outputState
+
+    fun setOutputKind(kind: String) {
+        outputState.value = kind
+        getSharedPreferences("player", MODE_PRIVATE).edit { putString("output", kind) }
+    }
 
     private val modeState by lazy {
         MutableStateFlow(getSharedPreferences("player", MODE_PRIVATE).getString("mode", "decay") ?: "decay")

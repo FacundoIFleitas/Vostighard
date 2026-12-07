@@ -47,6 +47,9 @@ import androidx.media3.common.util.Util
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import io.github.facundoifleitas.vostighard.playback.FORMAT_EXTRA
+import io.github.facundoifleitas.vostighard.playback.PC
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import io.github.facundoifleitas.vostighard.playback.PlaybackService
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.FilterChip
@@ -129,7 +132,9 @@ fun MiniPlayer(player: PlayerState, onOpen: () -> Unit) {
             if (player.failed) {
                 Text(CONNECTION_LOST, color = Orange, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             } else {
-                Text(player.artist, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                val kind by app().outputKind.collectAsStateWithLifecycle()
+                Text(if (kind == PC) "En la PC · ${player.artist}" else player.artist, color = Muted, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             }
         }
         IconButton(onClick = player::toggle) {
@@ -154,11 +159,15 @@ fun NowPlayingScreen(player: PlayerState?, onBack: () -> Unit, onQueue: () -> Un
         }
     }
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Sonando", onBack = onBack) {
+        val app = app()
+        val kind by app.outputKind.collectAsStateWithLifecycle()
+        val pc by app.pc.collectAsStateWithLifecycle()
+        ScreenHeader(if (kind == PC) "Sonando en la PC" else "Sonando", onBack = onBack) {
+            OutputButton()
             IconButton(onClick = onQueue) { Icon(Glyphs.Queue, contentDescription = "Cola") }
         }
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 24.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -206,7 +215,8 @@ fun NowPlayingScreen(player: PlayerState?, onBack: () -> Unit, onQueue: () -> Un
                     Icon(Glyphs.Next, contentDescription = "Siguiente", modifier = Modifier.size(32.dp))
                 }
             }
-            Spacer(Modifier.width(1.dp))
+            if (kind == PC) pc?.let { PcControls(it) }
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
@@ -217,13 +227,13 @@ val MODES = listOf("decay" to "Decaimiento", "shuffle" to "Aleatorio", "sequenti
 @Composable
 fun ModeSelector(modifier: Modifier = Modifier) {
     val app = app()
-    val mode by app.playMode.collectAsStateWithLifecycle()
-    val sequencer by app.sequencer.collectAsStateWithLifecycle()
+    val output by app.output.collectAsStateWithLifecycle()
+    val mode by (output?.mode ?: app.playMode).collectAsStateWithLifecycle()
     FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for ((name, label) in MODES) {
             FilterChip(
                 selected = mode == name,
-                onClick = { sequencer?.setMode(name) ?: app.setPlayMode(name) },
+                onClick = { output?.setMode(name) ?: app.setPlayMode(name) },
                 label = { Text(label) },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = Orange, selectedLabelColor = Background,

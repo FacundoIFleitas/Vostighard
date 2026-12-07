@@ -66,4 +66,11 @@ object Glyphs {
         moveTo(5f, 7f); lineTo(19f, 7f); lineTo(19f, 9f); lineTo(5f, 9f); close()
         moveTo(3f, 11f); lineTo(21f, 11f); lineTo(21f, 21f); lineTo(3f, 21f); close()
     }
+    val Output = glyph("output") {
+        // a monitor: the frame (outer clockwise, inner counter-clockwise leaves the screen empty) and its stand
+        moveTo(2f, 4f); lineTo(22f, 4f); lineTo(22f, 16f); lineTo(2f, 16f); close()
+        moveTo(4f, 6f); lineTo(4f, 14f); lineTo(20f, 14f); lineTo(20f, 6f); close()
+        moveTo(11f, 16f); lineTo(13f, 16f); lineTo(13f, 18.5f); lineTo(11f, 18.5f); close()
+        moveTo(8f, 18.5f); lineTo(16f, 18.5f); lineTo(16f, 20.5f); lineTo(8f, 20.5f); close()
+    }
 }

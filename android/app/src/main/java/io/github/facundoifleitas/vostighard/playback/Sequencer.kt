@@ -7,6 +7,7 @@ import io.github.facundoifleitas.vostighard.VostighardApp
 import io.github.facundoifleitas.vostighard.data.Api
 import io.github.facundoifleitas.vostighard.data.NoSessionException
 import io.github.facundoifleitas.vostighard.data.NotPairedException
+import io.github.facundoifleitas.vostighard.data.QueueRow
 import io.github.facundoifleitas.vostighard.data.RefusedException
 import io.github.facundoifleitas.vostighard.data.SessionState
 import io.github.facundoifleitas.vostighard.data.Track
@@ -30,7 +31,10 @@ private const val RESTART_BELOW_MS = 3_000L
 /** Plays what the PC decides: the player always holds [current, next], like the desktop's mpv
  *  playlist, so songs follow each other without gaps. Reports listened tracks to the PC. */
 class Sequencer(private val app: VostighardApp, private val player: Player, private val scope: CoroutineScope) :
-    Player.Listener {
+    Player.Listener, Output {
+    override val kind = PHONE
+    override val mode: StateFlow<String> get() = app.playMode
+
     private data class Source(val kind: String, val id: Long)
 
     private val lock = Mutex()
@@ -44,7 +48,7 @@ class Sequencer(private val app: VostighardApp, private val player: Player, priv
     private val changeCount = MutableStateFlow(0)
 
     /** Grows after every change of what plays or what is queued, so screens can reload. */
-    val changes: StateFlow<Int> get() = changeCount
+    override val changes: StateFlow<Int> get() = changeCount
 
     val active get() = source != null
 
@@ -87,13 +91,19 @@ class Sequencer(private val app: VostighardApp, private val player: Player, priv
         }
     }
 
-    fun jump(trackId: Long) = run { load(it, session(it) { api -> api.jump(trackId) }) }
+    override suspend fun queueView(api: Api): List<QueueRow> = try {
+        api.queueView()
+    } catch (e: NoSessionException) {
+        emptyList()
+    }
 
-    fun dequeue(trackId: Long) = run { replaceNext(it, session(it) { api -> api.dequeue(trackId) }.next) }
+    override fun jump(trackId: Long) = run { load(it, session(it) { api -> api.jump(trackId) }) }
+
+    override fun dequeue(trackId: Long) = run { replaceNext(it, session(it) { api -> api.dequeue(trackId) }.next) }
 
     private fun api(): Api? = app.pairing.current.value?.let { Api(it, app.http) }
 
-    fun start(kind: String, id: Long, trackId: Long? = null) = run {
+    override fun start(kind: String, id: Long, trackId: Long?) = run {
         val state = it.start(kind, id, app.playMode.value, trackId)
         source = Source(kind, id)
         load(it, state)
@@ -112,12 +122,12 @@ class Sequencer(private val app: VostighardApp, private val player: Player, priv
         }
     }
 
-    fun setMode(mode: String) {
+    override fun setMode(mode: String) {
         app.setPlayMode(mode)
         if (source != null) run { replaceNext(it, session(it) { api -> api.mode(mode) }.next) }
     }
 
-    fun queue(trackIds: List<Long>, playNext: Boolean) {
+    override fun queue(trackIds: List<Long>, playNext: Boolean) {
         if (source == null) {
             app.notify("Primero reproducí algo")
             return

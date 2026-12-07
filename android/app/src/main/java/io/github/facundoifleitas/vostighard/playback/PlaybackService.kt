@@ -29,6 +29,8 @@ import kotlinx.coroutines.launch
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var sequencer: Sequencer? = null
+    private var pc: PcPlayer? = null
+    private var exo: ExoPlayer? = null
     private val scope = MainScope()
 
     override fun onCreate() {
@@ -49,6 +51,7 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+        exo = player
         val sequencer = Sequencer(app, player, scope)
         this.sequencer = sequencer
         app.sequencer.value = sequencer
@@ -56,11 +59,46 @@ class PlaybackService : MediaSessionService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        session = MediaSession.Builder(this, ServerOrder(player, sequencer))
+        val pc = PcPlayer(app, scope)
+        this.pc = pc
+        app.pc.value = pc
+        val phoneOrder = ServerOrder(player, sequencer)
+        val pcOrder = PcOrder(pc)
+        session = MediaSession.Builder(this, if (app.outputKind.value == PC) pcOrder else phoneOrder)
             .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader.Builder(this).setDataSourceFactory(dataSource).build()))
             .setSessionActivity(openApp)
             .setCallback(Callback())
             .build()
+        scope.launch {
+            app.outputKind.collect { kind ->
+                if (kind == PC) {
+                    player.pause()
+                    pc.startPolling()
+                    session?.player = pcOrder
+                    app.output.value = pc
+                } else {
+                    pc.stopPolling()
+                    session?.player = phoneOrder
+                    app.output.value = sequencer
+                }
+            }
+        }
+    }
+
+    /** On the PC, previous and next are the desktop's own (it keeps the order and the history). */
+    private class PcOrder(private val pc: PcPlayer) : ForwardingPlayer(pc) {
+        override fun seekToPrevious() { pc.previous() }
+        override fun seekToPreviousMediaItem() { pc.previous() }
+        override fun seekToNext() { pc.next() }
+        override fun seekToNextMediaItem() { pc.next() }
+
+        override fun getAvailableCommands(): Player.Commands =
+            super.getAvailableCommands().buildUpon()
+                .addAll(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .build()
+
+        override fun isCommandAvailable(command: Int) = availableCommands.contains(command)
     }
 
     /** Previous and next, from the app, the notification or a headset, ask the PC. */
@@ -105,12 +143,13 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         val app = application as VostighardApp
         if (app.sequencer.value === sequencer) app.sequencer.value = null
+        if (app.pc.value === pc) app.pc.value = null
+        app.output.value = null
         sequencer?.release()
+        pc?.release()
         scope.cancel()
-        session?.run {
-            player.release()
-            release()
-        }
+        session?.release()
+        exo?.release()
         session = null
         super.onDestroy()
     }
