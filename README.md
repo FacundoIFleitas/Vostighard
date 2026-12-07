@@ -138,6 +138,16 @@ En el celular están la biblioteca (con tus carpetas) y las colecciones, con los
 
 La normalización de volumen se elige en el menú ⋮ de la biblioteca (apagada, por tema o por álbum) y usa las mediciones de la PC: con un celular vinculado, la PC mide la biblioteca en segundo plano aunque allá la normalización esté apagada.
 
+### El celular como control remoto de la PC
+
+El botón del monitor (arriba, en la Biblioteca, las Colecciones y la pantalla de lo que suena) elige **dónde suena**: en el celular o en la PC. Con **La PC** elegida, el celular es un control remoto del Vostighard de la computadora: lo que reproducís, la cola, los modos, adelantar y pasar de tema actúan allá, y la pantalla de lo que suena muestra lo de la PC. También la manejan la notificación, la pantalla bloqueada y los botones de volumen del celular.
+
+- **Volumen**: con Bit-perfect activado en la PC, el celular mueve el volumen del sistema (en una placa USB, el de la placa) y la señal sigue sin tocar; con Bit-perfect apagado, mueve el volumen de la app. Bit-perfect se prende y se apaga desde el celular.
+- **Si Vostighard está cerrado en la PC**, el celular lo abre (hace falta tener la sesión iniciada en la PC; con la pantalla bloqueada también funciona).
+- **Pasar la música de un lado al otro**: en esa misma ventana, "Pasar lo que suena a la PC" o "a este celular" se lleva lo que está sonando (los mismos temas, el modo, la cola, el tema y el segundo) y lo pausa donde estaba.
+
+La conexión entre el servidor y la app de la PC es por D-Bus, privada de tu usuario en esa computadora: no abre nada nuevo en la red.
+
 ### Publicar la app
 
 El APK de Releases va firmado con una clave tuya, que vive fuera del proyecto. Se crea una sola vez:
