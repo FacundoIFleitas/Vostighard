@@ -420,6 +420,13 @@ def test_editing_collections_works_with_the_pc_app_closed(remote):
     artist = client.get("/api/v1/library").json()["artists"][0]["id"]
     assert client.post(f"/api/v1/collections/{cid}/add", json={"refs": [{"kind": "artist", "id": artist}]}).json()["added"] > 0
 
+    album = client.get(f"/api/v1/artists/{artist}").json()["albums"][0]["id"]
+    client.post(f"/api/v1/collections/{cid}/take_out", json={"kind": "album", "id": album})
+    detail = client.get(f"/api/v1/collections/{cid}").json()
+    assert detail["artists"] and {"kind": "album", "id": album} in detail["excluded"]
+    client.post(f"/api/v1/collections/{cid}/include", json={"kind": "album", "id": album})
+    assert {"kind": "album", "id": album} not in client.get(f"/api/v1/collections/{cid}").json()["excluded"]
+
 
 def test_most_played_can_be_listed_and_played(setup):
     from core import stats

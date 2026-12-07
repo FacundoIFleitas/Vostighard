@@ -22,6 +22,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import io.github.facundoifleitas.vostighard.data.SourceRef
+import io.github.facundoifleitas.vostighard.data.Album
+import io.github.facundoifleitas.vostighard.data.AlbumDetail
+import io.github.facundoifleitas.vostighard.data.ArtistDetail
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.unit.Dp
+import java.io.IOException
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -82,37 +92,161 @@ private fun CollectionRow(name: String, detail: String, playable: Boolean = true
     }
 }
 
+/** A collection as a tree, like on the PC: artists open into their albums and albums into
+ *  their tracks, so a disc or track inside an artist can be taken out (it stays grey, to
+ *  include it back). */
 @Composable
 fun CollectionScreen(collectionId: Long, player: PlayerState?, onBack: () -> Unit, onArtist: (Long) -> Unit, onAlbum: (Long) -> Unit) {
     val api = LocalApi.current
     val app = app()
     val edits by app.collectionEdits.collectAsStateWithLifecycle()
-    Loaded(collectionId to edits, { api.collection(collectionId) }) { c ->
-        fun out(kind: String, id: Long, what: String) = takeOut(app, api, c.id, SourceRef(kind, id), what)
+    val open = remember(collectionId) { mutableStateListOf<String>() }
+    Loaded(collectionId, { api.collection(collectionId) }) { first ->
+        var c by remember { mutableStateOf(first) }
+        val startEdits = remember { edits }
+        LaunchedEffect(edits) {
+            if (edits != startEdits) {
+                try {
+                    c = api.collection(collectionId)
+                } catch (e: IOException) {
+                    app.notify("No se pudo actualizar la colección")
+                }
+            }
+        }
+        val excluded = c.excluded.map { it.kind to it.id }.toSet()
+        val tree = Tree(c.id, excluded, open, player, onAlbum)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
             item {
                 ScreenHeader(c.name, onBack = onBack)
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PlayButton("collection", c.id)
                     ModeSelector()
-                    Text("Mantené apretado algo para quitarlo de la colección.", color = Muted,
-                        style = MaterialTheme.typography.bodySmall)
+                    Text("Tocá un artista o disco para abrirlo; mantené apretado algo para quitarlo de la colección.",
+                        color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (c.artists.isNotEmpty()) item { Section("Artistas") }
             items(c.artists, key = { "artist-${it.id}" }) { a ->
-                Entry(api.cover("artist", a.id, 160), a.name, null, onLongClick = { out("artist", a.id, a.name) }) { onArtist(a.id) }
+                val key = "artist-${a.id}"
+                Column {
+                    Node(api.cover("artist", a.id, 160), a.name, null, 0.dp, expanded = key in open, actions = listOf(
+                        "Ir al artista" to { onArtist(a.id) },
+                        "Quitar de la colección" to { takeOut(app, api, c.id, SourceRef("artist", a.id), a.name) },
+                    )) { open.toggle(key) }
+                    if (key in open) {
+                        val artist by produceState<ArtistDetail?>(null, a.id) { value = fetch { api.artist(a.id) } }
+                        artist?.albums?.forEach { al -> tree.AlbumNode(al, INDENT) } ?: Waiting(INDENT)
+                    }
+                }
             }
             if (c.albums.isNotEmpty()) item { Section("Discos") }
-            items(c.albums, key = { "album-${it.id}" }) { al ->
-                Entry(api.cover("album", al.id, 160), al.title, listOfNotNull(al.artist, al.year?.toString()).joinToString(" · "),
-                    onLongClick = { out("album", al.id, al.title) }) { onAlbum(al.id) }
-            }
+            items(c.albums, key = { "album-${it.id}" }) { al -> tree.AlbumNode(al, 0.dp, direct = true) }
             if (c.tracks.isNotEmpty()) item { Section("Temas") }
             items(c.tracks, key = { "track-${it.id}" }) { t ->
-                TrackRow(t, "♪", player, detail = "${t.artist} · ${t.album}", takeOut = { out("track", t.id, t.title) }) {
+                TrackRow(t, "♪", player, detail = "${t.artist} · ${t.album}",
+                    takeOut = { takeOut(app, api, c.id, SourceRef("track", t.id), t.title) }) {
                     it.start("collection", c.id, t.id)
                 }
+            }
+        }
+    }
+}
+
+private val INDENT = 28.dp
+
+private fun MutableList<String>.toggle(key: String) {
+    if (!remove(key)) add(key)
+}
+
+private suspend fun <T> fetch(call: suspend () -> T): T? = try {
+    call()
+} catch (e: IOException) {
+    null
+}
+
+private class Tree(
+    val collectionId: Long,
+    val excluded: Set<Pair<String, Long>>,
+    val open: MutableList<String>,
+    val player: PlayerState?,
+    val onAlbum: (Long) -> Unit,
+) {
+    @Composable
+    fun AlbumNode(al: Album, indent: Dp, direct: Boolean = false) {
+        val api = LocalApi.current
+        val app = app()
+        val key = "album-${al.id}"
+        val out = ("album" to al.id) in excluded
+        val ref = SourceRef("album", al.id)
+        val detail = if (direct) listOfNotNull(al.artist, al.year?.toString()).joinToString(" · ") else al.year?.toString()
+        Column {
+            Node(
+                api.cover("album", al.id, 160), al.title, detail, indent, expanded = !out && key in open, faded = out,
+                actions = if (out) listOf("Volver a incluir" to { includeBack(app, api, collectionId, ref, al.title) })
+                else listOf("Ir al disco" to { onAlbum(al.id) }, "Quitar de la colección" to { takeOut(app, api, collectionId, ref, al.title) }),
+            ) { if (!out) open.toggle(key) }
+            if (!out && key in open) {
+                val album by produceState<AlbumDetail?>(null, al.id) { value = fetch { api.album(al.id) } }
+                album?.tracks?.forEachIndexed { index, t ->
+                    val tref = SourceRef("track", t.id)
+                    if (("track" to t.id) in excluded) {
+                        Node(null, t.title, "${index + 1}", indent + INDENT, expanded = null, faded = true,
+                            actions = listOf("Volver a incluir" to { includeBack(app, api, collectionId, tref, t.title) })) {}
+                    } else {
+                        TrackRow(t, "${index + 1}", player, indent = indent + INDENT,
+                            takeOut = { takeOut(app, api, collectionId, tref, t.title) }) {
+                            it.start("collection", collectionId, t.id)
+                        }
+                    }
+                } ?: Waiting(indent + INDENT)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Waiting(indent: Dp) {
+    Text("Cargando…", color = Muted, modifier = Modifier.padding(start = 16.dp + indent, top = 8.dp, bottom = 8.dp))
+}
+
+/** A row of the tree: tap opens it (expanded = null: nothing to open), long press shows actions;
+ *  faded while taken out. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Node(
+    cover: String?, title: String, detail: String?, indent: Dp, expanded: Boolean?, faded: Boolean = false,
+    actions: List<Pair<String, () -> Unit>>, onClick: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier.fillMaxWidth().alpha(if (faded) 0.4f else 1f)
+                .combinedClickable(onClick = onClick, onLongClick = { menu = true })
+                .padding(start = 8.dp + indent, end = 16.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                when (expanded) { null -> ""; true -> "▾"; false -> "▸" },
+                color = Muted, modifier = Modifier.width(20.dp),
+            )
+            if (cover != null) {
+                Cover(cover, title, Modifier.size(44.dp), 4.dp, showName = false)
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val note = listOfNotNull(detail?.takeIf { it.isNotEmpty() }, if (faded) "fuera de la colección" else null)
+                if (note.isNotEmpty()) {
+                    Text(note.joinToString(" · "), color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                }
+            }
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            actions.forEach { (label, action) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = {
+                    menu = false
+                    action()
+                })
             }
         }
     }
@@ -148,13 +282,9 @@ fun Section(title: String) {
 }
 
 @Composable
-fun Entry(cover: String, title: String, detail: String?, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
-    Box {
+fun Entry(cover: String, title: String, detail: String?, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick?.let { { menu = true } })
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(cover, title, Modifier.size(52.dp), 4.dp, showName = false)
@@ -163,14 +293,5 @@ fun Entry(cover: String, title: String, detail: String?, onLongClick: (() -> Uni
             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (detail != null) Text(detail, color = Muted, style = MaterialTheme.typography.bodySmall, maxLines = 1)
         }
-    }
-    if (onLongClick != null) {
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Quitar de la colección") }, onClick = {
-                menu = false
-                onLongClick()
-            })
-        }
-    }
     }
 }

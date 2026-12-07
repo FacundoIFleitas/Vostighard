@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.facundoifleitas.vostighard.data.Album
 import io.github.facundoifleitas.vostighard.data.AlbumDetail
@@ -262,7 +263,7 @@ fun AlbumScreen(albumId: Long, player: PlayerState?, onBack: () -> Unit, onArtis
 @Composable
 fun TrackRow(
     track: Track, number: String, player: PlayerState?, detail: String? = null,
-    takeOut: (() -> Unit)? = null, start: (Output) -> Unit,
+    takeOut: (() -> Unit)? = null, indent: Dp = 0.dp, start: (Output) -> Unit,
 ) {
     val app = app()
     val output by app.output.collectAsStateWithLifecycle()
@@ -273,7 +274,7 @@ fun TrackRow(
         Row(
             Modifier.fillMaxWidth()
                 .combinedClickable(enabled = output != null, onClick = { output?.let(start) }, onLongClick = { menu = true })
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(start = 16.dp + indent, end = 16.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(number, color = if (playing) Orange else Muted, modifier = Modifier.width(32.dp))

@@ -188,6 +188,15 @@ fun takeOut(app: VostighardApp, api: Api, collectionId: Long, ref: SourceRef, wh
     }
 }
 
+/** Brings back an album or track taken out from inside an artist or album. */
+fun includeBack(app: VostighardApp, api: Api, collectionId: Long, ref: SourceRef, what: String) {
+    app.scope.launch {
+        val result = guarded(app) { api.include(collectionId, ref) } ?: return@launch
+        app.collectionEdits.value++
+        app.notify("$what: de nuevo en «${result.name}»")
+    }
+}
+
 private suspend fun <T> guarded(app: VostighardApp, call: suspend () -> T): T? = try {
     call()
 } catch (e: CancellationException) {

@@ -203,6 +203,14 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         tell_desktop(collection_id)
         return {"name": name}
 
+    @api.post("/collections/{collection_id}/include")
+    def include_in_collection(collection_id: int, kind: str = Body(), id: int = Body(), con=Depends(db)):
+        """Undo taking out an album or track that is in the collection through its artist or album."""
+        name = existing(con, collection_id)
+        col.include(con, collection_id, kind, id)
+        tell_desktop(collection_id)
+        return {"name": name}
+
     @api.get("/most_played")
     def most_played(con=Depends(db)):
         tracks = sources.most_played(con)

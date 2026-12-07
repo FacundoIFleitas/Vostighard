@@ -97,6 +97,7 @@ data class CollectionDetail(
     val artists: List<NamedArtist>,
     val albums: List<Album>,
     val tracks: List<Track>,
+    val excluded: List<SourceRef> = emptyList(),
 )
 
 @Serializable
@@ -188,6 +189,10 @@ class Api(private val server: Server, private val http: OkHttpClient) {
             put("skip_repeated", skipRepeated)
         })
     suspend fun takeOut(collectionId: Long, ref: SourceRef): Added = post("collections/$collectionId/take_out", buildJsonObject {
+        put("kind", ref.kind)
+        put("id", ref.id)
+    })
+    suspend fun include(collectionId: Long, ref: SourceRef): Added = post("collections/$collectionId/include", buildJsonObject {
         put("kind", ref.kind)
         put("id", ref.id)
     })
