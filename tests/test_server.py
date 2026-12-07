@@ -265,6 +265,8 @@ class FakeDesktop:
         first = self.first
         if name == "view":
             return {"rows": [{"header": "En cola"}, {"track_id": first, "state": "queued"}]}
+        if name == "snapshot":
+            return {**self.snap, "track_id": self.snap["track_ids"][1], "position": 42.5, "paused": False}
         return {"track_id": first, "paused": False, "volume": 40}
 
 
@@ -351,3 +353,30 @@ def test_desktop_link_over_a_private_dbus(tmp_path):
     finally:
         daemon.terminate()
         daemon.wait()
+
+
+def test_handoff_between_phone_and_pc(remote):
+    client, fake = remote
+    fake.open = True
+    album = client.get("/api/v1/library").json()["artists"][0]
+    album_id = client.get(f"/api/v1/artists/{album['id']}").json()["albums"][0]["id"]
+    tracks = client.get(f"/api/v1/albums/{album_id}").json()["tracks"]
+    ids = [t["id"] for t in tracks]
+    assert client.post("/api/v1/handoff/to_pc", json={"position": 10}).status_code == 404   # nothing on the phone
+
+    client.post("/api/v1/session", json={"kind": "album", "id": album_id, "mode": "sequential", "track_id": ids[1]})
+    client.post("/api/v1/session/queue", json={"track_ids": [ids[0]]})
+    client.post("/api/v1/handoff/to_pc", json={"position": 12.5, "playing": True})
+    name, args = fake.calls[-1]
+    assert name == "play" and args["kind"] == "tracks" and args["track_ids"] == ids
+    assert args["track_id"] == ids[1] and args["queue_ids"] == [ids[0]] and args["position"] == 12.5
+    assert args["mode"] == "sequential" and args["paused"] is False and args["collection_id"] is None
+
+    fake.snap = {"track_ids": ids, "collection_id": None, "mode": "sequential", "queue_ids": [ids[0]]}
+    reply = client.post("/api/v1/handoff/to_phone").json()
+    assert reply["position"] == 42.5 and reply["playing"] is True
+    assert reply["session"]["current"]["id"] == ids[1] and reply["session"]["next"]["id"] == ids[0]   # the queue first
+    assert "track_gain" in reply["session"]["current"]
+    assert reply["source"] == {"kind": "album", "id": album_id}
+    assert fake.calls[-1][0] == "pause"
+    assert client.post("/api/v1/session/next").json()["current"]["id"] == ids[0]

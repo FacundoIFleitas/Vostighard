@@ -120,3 +120,10 @@ def test_commands_arrive_over_dbus(window, private_bus):
     assert mpris.error is None
     assert replies[0]["collection_id"] == window.cid and replies[0]["track_id"] is not None
     assert replies[1] == "Modo desconocido"
+
+
+def test_a_pool_from_a_collection_keeps_counting_for_it(window):
+    pool = [t["id"] for t in col.tracks(window.con, window.cid)]
+    state = window.remote.handle("play", {"kind": "tracks", "track_ids": pool, "track_id": pool[0], "mode": "decay",
+                                          "position": 0.5, "paused": True, "collection_id": window.cid})
+    assert state["collection_id"] == window.cid and state["mode"] == "decay"

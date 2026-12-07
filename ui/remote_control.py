@@ -92,7 +92,7 @@ class RemoteControl(QObject):
     # ----- commands -----
 
     def cmd_play(self, kind, id=None, track_id=None, mode=None, track_ids=None, queue_ids=None,
-                 position=None, paused=False):
+                 position=None, paused=False, collection_id=None):
         """Play a source like the phone's sessions do; with position, also a pool handed over
         from another device (track_ids), loaded at that second."""
         con = self.w.con
@@ -108,7 +108,8 @@ class RemoteControl(QObject):
             first = next((t for t in pool if t["id"] == track_id), None)
             if first is None:
                 raise ValueError("Ese tema no está en lo que querés reproducir")
-        collection_id = id if kind == "collection" else None
+        if kind == "collection":
+            collection_id = id
         e = self.engine
         if position is not None and first is not None:
             e.restore(first, pool, collection_id, position)

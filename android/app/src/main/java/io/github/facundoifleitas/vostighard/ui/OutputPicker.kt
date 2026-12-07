@@ -61,6 +61,7 @@ private fun OutputDialog(onDismiss: () -> Unit) {
                 Choice("Este celular", kind == PHONE) { app.setOutputKind(PHONE) }
                 Choice("La PC", kind == PC) { app.setOutputKind(PC) }
                 pc?.let { PcStatusLine(it) }
+                HandoffButton(kind, pc, onDismiss)
                 Spacer(Modifier.height(8.dp))
                 Text(
                     "Con la PC elegida, el celular es un control remoto: lo que reproducís suena en Vostighard de la computadora, y la notificación y los botones de volumen del celular la manejan.",
@@ -70,6 +71,28 @@ private fun OutputDialog(onDismiss: () -> Unit) {
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Listo") } },
     )
+}
+
+/** Takes what sounds on one side to the other: same tracks, mode, queue and second. */
+@Composable
+private fun HandoffButton(kind: String, pc: PcPlayer?, onDone: () -> Unit) {
+    val app = app()
+    val sequencer by app.sequencer.collectAsStateWithLifecycle()
+    val pcStatus = pc?.status?.collectAsStateWithLifecycle()?.value
+    val seq = sequencer ?: return
+    if (pc == null) return
+    if (kind == PHONE && seq.active) {
+        TextButton(onClick = {
+            val (position, playing) = seq.handoffPoint
+            pc.takeFromPhone(position, playing)
+            onDone()
+        }) { Text("Pasar lo que suena a la PC") }
+    } else if (kind == PC && (pcStatus as? PcStatus.Open)?.state?.track != null) {
+        TextButton(onClick = {
+            seq.takeFromPc()
+            onDone()
+        }) { Text("Pasar lo que suena a este celular") }
+    }
 }
 
 @Composable

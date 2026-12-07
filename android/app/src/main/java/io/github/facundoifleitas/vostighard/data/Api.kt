@@ -125,6 +125,13 @@ data class PcState(
 )
 
 @Serializable
+data class SourceRef(val kind: String, val id: Long)
+
+/** What the PC was playing, now in this phone's session. */
+@Serializable
+data class Handoff(val session: SessionState, val position: Double, val playing: Boolean, val source: SourceRef)
+
+@Serializable
 private data class Refusal(val detail: String = "")
 
 private val json = Json { ignoreUnknownKeys = true }
@@ -199,6 +206,12 @@ class Api(private val server: Server, private val http: OkHttpClient) {
     suspend fun pcVolume(value: Int): PcState = post("remote/volume", buildJsonObject { put("value", value) })
     suspend fun pcBitPerfect(on: Boolean): PcState = post("remote/bit_perfect", buildJsonObject { put("on", on) })
 
+    suspend fun handoffToPc(position: Double, playing: Boolean): PcState = post("handoff/to_pc", buildJsonObject {
+        put("position", position)
+        put("playing", playing)
+    })
+    suspend fun handoffToPhone(): Handoff = post("handoff/to_phone")
+
     fun cover(kind: String, id: Long, size: Int = 320) = "$base/covers/$kind/$id?size=$size"
     fun stream(trackId: Long) = "$base/tracks/$trackId/stream"
 
@@ -214,7 +227,7 @@ class Api(private val server: Server, private val http: OkHttpClient) {
             when {
                 response.code == 401 -> throw NotPairedException()
                 response.code == 404 && request.url.encodedPath.contains("/session") -> throw NoSessionException()
-                response.code == 503 && request.url.encodedPath.contains("/remote") -> throw PcClosedException()
+                response.code == 503 -> throw PcClosedException()
                 response.code == 400 -> throw RefusedException(
                     runCatching { json.decodeFromString<Refusal>(text).detail }.getOrDefault("La PC rechazó el pedido"))
                 !response.isSuccessful -> throw IOException("HTTP ${response.code}")

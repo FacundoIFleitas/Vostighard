@@ -66,6 +66,26 @@ class Sessions:
             self.by_device[device_id] = session
         return session.state()
 
+    def start_pool(self, con, device_id, tracks, collection_id, mode, first, queue):
+        """Carry on with what another device was playing: its pool, mode and queue."""
+        if mode not in MODES:
+            raise SessionError("Modo desconocido")
+        session = Session("collection" if collection_id else "tracks", collection_id or 0, mode)
+        session.order.start(tracks, first, session.saved_weights(con))
+        if queue:
+            session.order.enqueue(queue)
+        with self.lock:
+            self.by_device[device_id] = session
+        return session.state()
+
+    def snapshot(self, device_id):
+        session = self.get(device_id)
+        with session.lock:
+            order = session.order
+            return {"track_ids": [t["id"] for t in order.tracks], "collection_id": session.collection_id,
+                    "mode": order.mode_name, "queue_ids": [t["id"] for t in order.queue],
+                    "track_id": order.current["id"] if order.current is not None else None}
+
     def get(self, device_id):
         with self.lock:
             session = self.by_device.get(device_id)

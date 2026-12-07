@@ -7,6 +7,7 @@ import io.github.facundoifleitas.vostighard.VostighardApp
 import io.github.facundoifleitas.vostighard.data.Api
 import io.github.facundoifleitas.vostighard.data.NoSessionException
 import io.github.facundoifleitas.vostighard.data.NotPairedException
+import io.github.facundoifleitas.vostighard.data.PcClosedException
 import io.github.facundoifleitas.vostighard.data.QueueRow
 import io.github.facundoifleitas.vostighard.data.RefusedException
 import io.github.facundoifleitas.vostighard.data.SessionState
@@ -109,6 +110,22 @@ class Sequencer(private val app: VostighardApp, private val player: Player, priv
         load(it, state)
     }
 
+    /** Seconds into the current track and whether it sounds, to hand it over to the PC. */
+    val handoffPoint get() = player.currentPosition / 1000.0 to player.isPlaying
+
+    /** What the PC was playing continues here, at the same second; the PC pauses. */
+    fun takeFromPc() = run {
+        val h = it.handoffToPhone()
+        app.setPlayMode(h.session.mode)
+        source = Source(h.source.kind, h.source.id)
+        val items = listOfNotNull(h.session.current, h.session.next).map { t -> t.toMediaItem(it) }
+        if (items.isEmpty()) return@run
+        app.setOutputKind(PHONE)
+        player.setMediaItems(items, 0, (h.position * 1000).toLong())
+        player.prepare()
+        if (h.playing) player.play() else player.pause()
+    }
+
     fun skip() = run { load(it, session(it) { api -> api.next() }) }
 
     fun previous() {
@@ -209,6 +226,7 @@ class Sequencer(private val app: VostighardApp, private val player: Player, priv
         when (e) {
             is NotPairedException -> app.notify("La PC ya no reconoce este celular")
             is RefusedException -> app.notify(e.message ?: "La PC rechazó el pedido")
+            is PcClosedException -> app.notify("La PC no tiene Vostighard abierto")
             else -> app.notify("No se puede conectar con la PC")
         }
     }

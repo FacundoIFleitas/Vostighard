@@ -294,5 +294,39 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
     def remote_bit_perfect(on: bool = Body(embed=True), con=Depends(db)):
         return pc(con, "bit_perfect", {"on": on})
 
+    # ----- moving what plays between this phone and the PC -----
+
+    @api.post("/handoff/to_pc")
+    def handoff_to_pc(position: float = Body(0.0), playing: bool = Body(True), dev=Depends(device), con=Depends(db)):
+        """What this phone plays continues on the PC: same pool, mode, queue, track and second."""
+        try:
+            snap = sessions.snapshot(dev["id"])
+        except KeyError:
+            raise HTTPException(404, "No hay nada sonando en el celular")
+        if snap["track_id"] is None:
+            raise HTTPException(400, "No hay nada sonando en el celular")
+        return pc(con, "play", {"kind": "tracks", "track_ids": snap["track_ids"], "track_id": snap["track_id"],
+                                "mode": snap["mode"], "queue_ids": snap["queue_ids"], "position": max(0.0, position),
+                                "paused": not playing, "collection_id": snap["collection_id"]})
+
+    @api.post("/handoff/to_phone")
+    def handoff_to_phone(dev=Depends(device), con=Depends(db)):
+        """What the PC plays continues on this phone; the PC pauses."""
+        snap = pc(con, "snapshot")
+        first = snap["track_id"] and col.track(con, snap["track_id"])
+        if not first:
+            raise HTTPException(400, "No hay nada sonando en la PC")
+        state = sessions.start_pool(con, dev["id"], tracks_by_ids(con, snap["track_ids"]), snap["collection_id"],
+                                    snap["mode"], first, tracks_by_ids(con, snap["queue_ids"]))
+        try:
+            desktop.call("pause")
+        except (DesktopClosed, DesktopError):
+            pass
+        source = ({"kind": "collection", "id": snap["collection_id"]} if snap["collection_id"]
+                  else {"kind": "album", "id": first["album_id"]})
+        return {"session": {**state, "current": _playable(con, state["current"]),
+                            "next": state["next"] and _playable(con, state["next"])},
+                "position": snap["position"], "playing": not snap["paused"], "source": source}
+
     app.include_router(api)
     return app

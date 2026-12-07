@@ -204,6 +204,13 @@ class PcPlayer(private val app: VostighardApp, private val scope: CoroutineScope
         emptyList()
     }
 
+    /** What the phone was playing continues on the PC, at the same second. */
+    fun takeFromPhone(position: Double, playing: Boolean) = command {
+        val state = it.handoffToPc(position, playing)
+        app.setOutputKind(PC)
+        state
+    }
+
     fun next() = command { it.pcCommand("next") }
 
     fun previous() = command { it.pcCommand("previous") }
