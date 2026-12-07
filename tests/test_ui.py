@@ -776,3 +776,22 @@ def test_pairing_code_is_what_the_app_reads():
     import json
     from server import devices
     assert json.loads(devices.pairing_code("https://pc.x.ts.net", "abc")) == {"url": "https://pc.x.ts.net", "token": "abc"}
+
+
+def test_a_termination_signal_closes_like_the_window_does(window, qapp):
+    import signal
+    from ui.window import close_on_signals
+    tracks = col.tracks(window.con, window.cid)
+    window.engine.play(tracks[1], tracks, window.cid)
+    window.show()
+    old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)}
+    try:
+        close_on_signals(qapp, window)
+        os.kill(os.getpid(), signal.SIGTERM)
+        assert wait_for(lambda: not window.isVisible())
+    finally:
+        signal.set_wakeup_fd(-1)
+        for s, handler in old.items():
+            signal.signal(s, handler)
+    assert int(QSettings("Vostighard", "Vostighard").value("resume/track_id")) == tracks[1]["id"]
+    assert (window.backup_dir / "colecciones.json").exists()

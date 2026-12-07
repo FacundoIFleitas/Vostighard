@@ -1,11 +1,13 @@
+import signal
+import socket
 import sqlite3
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QEventLoop, QPoint, QRect, QSettings, QSize, QStandardPaths, Qt,
-                            QTimer, QVariantAnimation)
+from PySide6.QtCore import (QEasingCurve, QEvent, QEventLoop, QPoint, QRect, QSettings, QSize, QSocketNotifier,
+                            QStandardPaths, Qt, QTimer, QVariantAnimation)
 from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap, QPolygon, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
@@ -1769,6 +1771,21 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         super().closeEvent(event)
 
 
+def close_on_signals(app, window):
+    """Shutting down, logging out or `kill` end the app like closing its window: the session,
+    a backup and the collections export are saved. Qt's loop is woken through a socket so the
+    Python handler runs at once."""
+    reader, writer = socket.socketpair()
+    reader.setblocking(False)
+    writer.setblocking(False)
+    signal.set_wakeup_fd(writer.fileno())
+    notifier = QSocketNotifier(reader.fileno(), QSocketNotifier.Read, app)
+    notifier.activated.connect(lambda: reader.recv(64))
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, lambda *_: window.close())
+    app._signal_wakeup = (reader, writer, notifier)
+
+
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Vostighard")
@@ -1776,5 +1793,6 @@ def main():
     app.setStyleSheet(STYLESHEET)
     window = Window()
     window.show()
+    close_on_signals(app, window)
     QTimer.singleShot(0, window._startup_tasks)
     sys.exit(app.exec())
