@@ -11,7 +11,9 @@ Gestor y reproductor de música para escritorio (Linux), pensado para biblioteca
 
 ## Instalación
 
-### Opción 1: paquete para Ubuntu (recomendada)
+### Opción 1: paquete para Ubuntu 24.10 o más nuevo
+
+Necesita una versión de Ubuntu que traiga PySide6 (la parte de Qt para Python), que Ubuntu incluye desde la 24.10. **En Ubuntu 24.04 no se puede instalar: usá la opción 2.**
 
 Descargá `vostighard_<versión>_all.deb` desde la sección **Releases** del repositorio e instalalo con:
 
@@ -21,9 +23,9 @@ sudo apt install ./vostighard_0.2.0_all.deb
 
 `apt` instala también lo que haga falta (Python, Qt y mpv de Ubuntu). Después, Vostighard aparece en el menú de aplicaciones, o se abre con el comando `vostighard`. Para desinstalarlo: `sudo apt remove vostighard` (tu biblioteca, colecciones y configuración no se borran).
 
-Probado en Ubuntu 26.04.
+Probado en Ubuntu 26.04. Para saber qué versión tenés: `lsb_release -d`.
 
-### Opción 2: desde el código
+### Opción 2: desde el código (cualquier Linux, incluido Ubuntu 24.04)
 
 Requisitos: Linux con escritorio, Python 3.11 o más nuevo, y:
 
@@ -40,7 +42,7 @@ git clone https://github.com/FacundoIFleitas/Vostighard.git
 cd Vostighard
 ```
 
-2. Creá un entorno virtual de Python (una carpeta `.venv` con las dependencias del proyecto, separadas del resto del sistema) e instalá las dependencias:
+2. Creá un entorno virtual de Python (una carpeta `.venv` con las dependencias del proyecto, separadas del resto del sistema) e instalá las dependencias. Todos los comandos que empiezan con `.venv/bin/python` se ejecutan **parado en esta carpeta** (`cd Vostighard`); desde otra, la terminal dice que `.venv/bin/python` no existe.
 
 ```bash
 python3 -m venv .venv
@@ -130,9 +132,18 @@ Un tema cuenta como **escuchado** si sonó 30 segundos, o la mitad si es más co
 Hay una app de Android, en la carpeta `android/`, para escuchar la música de la PC desde el celular en cualquier lugar con internet, a través de [Tailscale](https://tailscale.com) (una red privada entre tus dispositivos: nada queda publicado en internet). Pasos:
 
 1. Instalá Tailscale en la PC y en el celular, con la misma cuenta, y activá en su consola **MagicDNS** y **HTTPS Certificates**.
-2. En la PC: `.venv/bin/python -m tools.install_server` deja el servidor andando y publicado en tu red.
+2. En la PC, este comando deja el servidor andando y publicado en tu red. Depende de cómo instalaste Vostighard:
+   - **Con el paquete `.deb`:**
+     ```bash
+     cd /usr/share/vostighard && python3 -m tools.install_server
+     ```
+   - **Desde el código:** parado en la carpeta del proyecto (la que creó `git clone`):
+     ```bash
+     cd Vostighard && .venv/bin/python -m tools.install_server
+     ```
+   Si al final avisa que falló Tailscale, corré `sudo tailscale set --operator=$USER` y repetí el comando.
 3. Instalá la app en el celular: el APK está en la página de [Releases](https://github.com/FacundoIFleitas/Vostighard/releases) (Android pide permitir instalar apps de esa fuente).
-4. En Vostighard, **Configuración → Celulares → Vincular un celular** muestra un código QR: escanealo desde la app. En esa misma ventana ves los celulares vinculados y los desvinculás. (Desde la terminal: `python -m server pair "Celular"`, `devices` y `revoke N`.)
+4. En Vostighard, **Configuración → Celulares → Vincular un celular** muestra un código QR: escanealo desde la app. En esa misma ventana ves los celulares vinculados y los desvinculás. (Desde la terminal, en la misma carpeta y con el mismo Python del paso 2: `-m server pair "Celular"`, `-m server devices` y `-m server revoke N`.)
 
 En el celular están la biblioteca (con tus carpetas) y las colecciones, con los mismos tres modos. El orden lo decide la PC, así que el decaimiento funciona igual que en la computadora: lo que escuchás en el celular cuenta en "Escuchas" y baja la probabilidad del tema en esa colección. Manteniendo apretado un tema: "Reproducir a continuación" o "Agregar a la cola". La lupa de la biblioteca busca artistas, discos y temas. Las colecciones también se arman desde el celular: el botón **A una colección** de un disco o un artista, o manteniendo apretado un tema → "Agregar a una colección…", que permite elegir una o crear una nueva; si algo ya estaba, pregunta lo mismo que la PC (agregar todo u omitir lo que ya está). Dentro de una colección, tocando un artista o un disco se abre como en el árbol de la PC, y manteniendo apretado un artista, disco o tema se quita; así se puede sacar un solo disco (o tema) de un artista entero. Lo que quitaste de adentro queda en gris, y manteniéndolo apretado se vuelve a incluir. La PC muestra el cambio al instante. En Colecciones está también **Más escuchados**: los 100 temas que más sonaron, con sus escuchas, para reproducirlos en cualquier modo. Desde la pantalla de lo que suena, el ícono de la cola muestra lo que viene: tocando un tema salta a él, y manteniendo apretado uno de la cola se quita. Al abrir la app queda cargado, en pausa y en el mismo segundo, lo último que sonaba.
 
@@ -206,7 +217,7 @@ lista las copias, y `.venv/bin/python -m tools.restore_backup 3` restaura la nú
 
 ## Herramientas
 
-Se ejecutan desde la carpeta del proyecto con `.venv/bin/python -m tools.<nombre>`:
+Se ejecutan desde la carpeta del proyecto con `.venv/bin/python -m tools.<nombre>` (con el paquete `.deb`: desde `/usr/share/vostighard` con `python3 -m tools.<nombre>`; `install_desktop`, `build_apk` y `build_deb` sirven solo instalando desde el código):
 
 | Herramienta | Para qué sirve |
 |---|---|
