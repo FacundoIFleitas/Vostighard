@@ -4,7 +4,7 @@ import json
 from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QEvent, QMimeData, QObject, QPoint, QPropertyAnimation,
                             QRectF, QSize, Qt, QTimer, QVariantAnimation, Signal)
 from PySide6.QtGui import QColor, QDrag, QFont, QFontMetrics, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QListWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QListWidget,
                                QPushButton, QSlider, QStyle, QTableWidget, QTreeWidget, QVBoxLayout, QWidget)
 
 from ui.icons import icon
@@ -104,6 +104,59 @@ def drag_card(pixmap, title, subtitle, count, ratio=1.0):
         p.drawText(badge, Qt.AlignCenter, str(count) if count < 100 else "99+")
     p.end()
     return out
+
+
+WHEEL_STEP_PX = 100       # one notch of the mouse wheel
+WHEEL_GLIDE_MS = 220
+
+
+class SmoothWheel(QObject):
+    """Application-wide: lists, grids and tables scroll by pixels, and a notch of the mouse wheel
+    moves a fixed distance with a short glide instead of jumping whole rows. Touchpads, which
+    already send pixels, are left alone."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        for view in parent.findChildren(QAbstractItemView):
+            self.by_pixels(view)
+        QApplication.instance().installEventFilter(self)
+
+    @staticmethod
+    def by_pixels(view):
+        view.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        view.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+
+    def eventFilter(self, obj, e):
+        if e.type() == QEvent.Polish and isinstance(obj, QAbstractItemView):
+            self.by_pixels(obj)
+            return False
+        if e.type() != QEvent.Wheel or not e.pixelDelta().isNull() or e.modifiers() & Qt.ControlModifier:
+            return False
+        area = obj.parent()
+        if not isinstance(area, QAbstractScrollArea) or obj is not area.viewport():
+            return False
+        notches = e.angleDelta().y() / 120
+        bar = area.verticalScrollBar()
+        if not notches or bar.maximum() <= bar.minimum():
+            return False
+        return self.glide(bar, notches)
+
+    def glide(self, bar, notches):
+        glide = bar.findChild(QVariantAnimation, "glide")
+        if glide is None:
+            glide = QVariantAnimation(bar, objectName="glide", duration=WHEEL_GLIDE_MS,
+                                      easingCurve=QEasingCurve.OutCubic)
+            glide.valueChanged.connect(lambda v: bar.setValue(round(v)))
+        running = glide.state() == QAbstractAnimation.Running
+        start = glide.endValue() if running else bar.value()
+        target = max(bar.minimum(), min(bar.maximum(), start - notches * WHEEL_STEP_PX))
+        if target == start and not running:
+            return False   # at the edge: let it reach whatever contains this view
+        glide.stop()
+        glide.setStartValue(float(bar.value()))
+        glide.setEndValue(float(target))
+        glide.start()
+        return True
 
 
 class DragGhost(QObject):

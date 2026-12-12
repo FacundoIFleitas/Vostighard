@@ -847,3 +847,30 @@ def test_without_fades_pause_is_immediate(window):
     assert e.player.pause
     e.resume()
     assert not e.player.pause and e.player.volume == window.volume.value()
+
+
+def wheel(view, notches, pixels=False):
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+    point = QPointF(10, 10)
+    event = QWheelEvent(point, view.viewport().mapToGlobal(point), QPoint(0, -40 if pixels else 0),
+                        QPoint(0, int(-120 * notches)), Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+    QApplication.sendEvent(view.viewport(), event)
+
+
+def test_the_mouse_wheel_glides_a_fixed_distance(window):
+    from PySide6.QtWidgets import QListWidget
+    from ui.widgets import WHEEL_STEP_PX
+    view = QListWidget(window)
+    view.addItems([f"Tema {i}" for i in range(300)])
+    view.resize(300, 200)
+    view.show()
+    QApplication.sendEvent(view, QEvent(QEvent.Polish))
+    bar = view.verticalScrollBar()
+    assert view.verticalScrollMode() == QListWidget.ScrollPerPixel
+    wheel(view, 1)
+    wheel(view, 1)                       # a second notch while gliding adds up
+    assert bar.value() < 2 * WHEEL_STEP_PX
+    assert wait_for(lambda: bar.value() == 2 * WHEEL_STEP_PX)
+    wheel(view, -5)                      # never past the top
+    assert wait_for(lambda: bar.value() == 0)

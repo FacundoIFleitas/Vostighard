@@ -32,7 +32,7 @@ from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
 from ui.settings_dialog import SettingsDialog
 from ui.style import BACKGROUND, COVER_SIZE, EXCLUDED, HEADER_COVER, LINK, MUTED, ORANGE, STYLESHEET, TEXT, format_duration
-from ui.widgets import (FOLDER_ROLE, DragGhost, DragGrid, DragTable, DragTree, PageHeader, PanelList, Toast,
+from ui.widgets import (FOLDER_ROLE, DragGhost, DragGrid, DragTable, DragTree, PageHeader, PanelList, SmoothWheel, Toast,
                         fade_in, fit_cover, link)
 
 ASK_DELAY_MS = 350
@@ -334,6 +334,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         QShortcut(QKeySequence("Alt+Left"), self, activated=self.go_back)
         QShortcut(QKeySequence("Alt+Right"), self, activated=self.go_forward)
         QApplication.instance().installEventFilter(self)
+        self.smooth_wheel = SmoothWheel(self)
 
         self._refresh_panel(LIBRARY)
         self._show_library()
