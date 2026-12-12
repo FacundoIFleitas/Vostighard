@@ -114,7 +114,7 @@ Un tema cuenta como **escuchado** si sonó 30 segundos, o la mitad si es más co
 
 **Atrás y adelante.** Los botones laterales del mouse (o Alt+← y Alt+→) recorren las páginas que visitaste, como en un navegador: artistas, discos, colecciones, búsquedas y Más escuchados.
 
-**Al cerrar** se recuerdan el modo, la colección abierta y el tema que sonaba: al abrir queda cargado en pausa, en el mismo segundo También al apagar la PC o cerrar la sesión con la app abierta.
+**Al cerrar** se recuerdan el modo, la colección abierta y el tema que sonaba: al abrir queda cargado en pausa, en el mismo segundo. También al apagar la PC o cerrar la sesión con la app abierta.
 
 ### Atajos
 
@@ -147,7 +147,7 @@ Hay una app de Android, en la carpeta `android/`, para escuchar la música de la
 
 En el celular están la biblioteca (con tus carpetas) y las colecciones, con los mismos tres modos. El orden lo decide la PC, así que el decaimiento funciona igual que en la computadora: lo que escuchás en el celular cuenta en "Escuchas" y baja la probabilidad del tema en esa colección. Manteniendo apretado un tema: "Reproducir a continuación" o "Agregar a la cola". La lupa de la biblioteca busca artistas, discos y temas. Las colecciones también se arman desde el celular: el botón **A una colección** de un disco o un artista, o manteniendo apretado un tema → "Agregar a una colección…", que permite elegir una o crear una nueva; si algo ya estaba, pregunta lo mismo que la PC (agregar todo u omitir lo que ya está). Dentro de una colección, tocando un artista o un disco se abre como en el árbol de la PC, y manteniendo apretado un artista, disco o tema se quita; así se puede sacar un solo disco (o tema) de un artista entero. Lo que quitaste de adentro queda en gris, y manteniéndolo apretado se vuelve a incluir. La PC muestra el cambio al instante. En Colecciones está también **Más escuchados**: los 100 temas que más sonaron, con sus escuchas, para reproducirlos en cualquier modo. Desde la pantalla de lo que suena, el ícono de la cola muestra lo que viene: tocando un tema salta a él, y manteniendo apretado uno de la cola se quita. Al abrir la app queda cargado, en pausa y en el mismo segundo, lo último que sonaba.
 
-La normalización de volumen se elige en el menú ⋮ de la biblioteca (apagada, por tema o por álbum) y usa las mediciones de la PC: con un celular vinculado, la PC mide la biblioteca en segundo plano aunque allá la normalización esté apagada.
+En el menú ⋮ de la biblioteca está también **Suavizar al pausar y reanudar** (activado de entrada), como en la PC. La normalización de volumen se elige en ese mismo menú (apagada, por tema o por álbum) y usa las mediciones de la PC: con un celular vinculado, la PC mide la biblioteca en segundo plano aunque allá la normalización esté apagada.
 
 ### El celular como control remoto de la PC
 
@@ -183,6 +183,7 @@ Guardá una copia de la clave y de la contraseña en otro lado: una actualizaci�
 - **Gapless**: los discos en vivo o conceptuales suenan sin cortes entre temas.
 - Vostighard **no remuestrea**: cada tema sale con su frecuencia original (44,1 kHz, 48 kHz...).
 - **Bit-perfect** (botón en la barra): deja fijo el volumen de la app en 100, para que la señal llegue sin modificar a la placa. El volumen se maneja desde el sistema o los auriculares.
+- **Suavizar al pausar y reanudar** (Configuración, activado de entrada): al pausar el volumen baja en 0,3 segundos, y al reanudar sube en medio segundo, así el sonido no entra de golpe. También con Bit-perfect: solo cambia ese momento; en cuanto termina la subida, la señal vuelve a llegar intacta. No afecta el paso de un tema a otro (el gapless sigue igual).
 - **Indicador de formato** (debajo del título): muestra el formato del archivo y, si el sistema lo está convirtiendo a otra frecuencia antes de la placa, lo avisa.
 - **Ecualizador** (botón **EQ**): 10 bandas con ajustes predefinidos. Viene apagado: ecualizar modifica la señal, así que Bit-perfect lo pone en pausa. Para no saturar, baja el volumen general tanto como la banda más subida.
 - **Normalización de volumen** (Configuración): iguala el volumen entre temas (**Por tema**) o entre discos respetando las diferencias dentro de cada uno (**Por álbum**). La primera vez mide toda la biblioteca en segundo plano, con el estándar EBU R128 (unos minutos cada mil temas); después, solo lo nuevo. Nunca sube un tema más de lo que permite su pico, así que no satura. Como modifica la señal, Bit-perfect la pone en pausa. El ajuste aplicado se ve en el indicador de formato (por ejemplo "−6,2 dB").

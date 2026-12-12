@@ -32,6 +32,13 @@ class SettingsDialog(QDialog):
         self.resume = QCheckBox("Al abrir, retomar el último tema donde quedó")
         self.resume.setChecked(s.value("resume_enabled", "true") == "true")
 
+        self.fade = QCheckBox("Suavizar al pausar y reanudar")
+        self.fade.setChecked(s.value("fade_pause", "true") == "true")
+        fade_help = QLabel("El volumen baja en 0,3 s al pausar y sube en 0,5 s al reanudar. Con Bit-perfect también: "
+                           "solo cambia ese momento, después la señal sigue intacta.")
+        fade_help.setObjectName("help")
+        fade_help.setWordWrap(True)
+
         self.normalization = QComboBox()
         for text, key in (("No", "off"), ("Por tema", "track"), ("Por álbum", "album")):
             self.normalization.addItem(text, key)
@@ -56,6 +63,8 @@ class SettingsDialog(QDialog):
         form.addRow("", folder_help)
         form.addRow("", self.sync_on_start)
         form.addRow("", self.resume)
+        form.addRow("", self.fade)
+        form.addRow("", fade_help)
         form.addRow("Normalizar volumen", self.normalization)
         form.addRow("", normalization_help)
         form.addRow("Copias de seguridad", backup_row)
@@ -88,3 +97,4 @@ class SettingsDialog(QDialog):
         s.setValue("sync_on_start", "true" if self.sync_on_start.isChecked() else "false")
         s.setValue("resume_enabled", "true" if self.resume.isChecked() else "false")
         s.setValue("normalization", self.normalization.currentData())
+        s.setValue("fade_pause", "true" if self.fade.isChecked() else "false")

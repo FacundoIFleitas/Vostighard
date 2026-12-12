@@ -1,7 +1,7 @@
 import locale
 
 import mpv
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QElapsedTimer, QObject, QTimer, Signal
 
 from core import loudness, stats, weights
 from core.modes import DecayShuffle
@@ -10,6 +10,9 @@ from player.play_order import PlayOrder
 
 MIN_LISTEN_SECONDS = 30   # or half the track, if it is shorter
 MAX_FAILURES = 5
+FADE_IN_SECONDS = 0.5     # resuming
+FADE_OUT_SECONDS = 0.3    # pausing
+FADE_STEP_MS = 15
 
 
 class Engine(QObject):
@@ -46,6 +49,16 @@ class Engine(QObject):
         self._started = False
         self._failures = 0
         self.normalization = "off"
+        self.fade = True            # soften pausing and resuming
+        self._volume = 100          # the volume asked for; a fade moves mpv's around it
+        self._fade_from = self._fade_to = 0.0
+        self._fade_seconds = 0.0
+        self._fade_done = None
+        self._pausing = False
+        self._fade_clock = QElapsedTimer()
+        self._fade_timer = QTimer(self)
+        self._fade_timer.setInterval(FADE_STEP_MS)
+        self._fade_timer.timeout.connect(self._fade_step)
 
         # Qt switches LC_NUMERIC to the system locale; libmpv crashes unless it is "C".
         locale.setlocale(locale.LC_NUMERIC, "C")
@@ -177,16 +190,39 @@ class Engine(QObject):
     def queue_view(self):
         return self.order.view()
 
+    def is_paused(self):
+        """Paused, or fading out to pause."""
+        return self._pausing or bool(self.player.pause)
+
     def toggle_pause(self):
         if self.current is not None:
-            self.player.pause = not self.player.pause
+            self.resume() if self.is_paused() else self.pause()
 
     def pause(self):
-        if self.current is not None:
+        if self.current is None or self.is_paused():
+            return
+        if not self.fade:
             self.player.pause = True
+            return
+        self._pausing = True
+        self.paused.emit(True)
+        self._ramp(self.player.volume, 0, FADE_OUT_SECONDS, self._finish_pause)
+
+    def _finish_pause(self):
+        self._pausing = False
+        self.player.pause = True
+        self.player.volume = self._volume
 
     def resume(self):
-        if self.current is not None:
+        if self.current is None:
+            return
+        if self._pausing:   # changed its mind halfway through the fade
+            self._pausing = False
+            self.paused.emit(False)
+            self._ramp(self.player.volume, None, FADE_IN_SECONDS)
+        elif self.player.pause:
+            if self.fade:
+                self._ramp(0, None, FADE_IN_SECONDS)
             self.player.pause = False
 
     def seek(self, seconds):
@@ -194,7 +230,37 @@ class Engine(QObject):
             self.player.seek(seconds, reference="absolute")
 
     def set_volume(self, volume):
-        self.player.volume = volume
+        self._volume = volume
+        if not self._fade_timer.isActive():
+            self.player.volume = volume
+
+    # ----- fades: mpv's volume only for a moment; then it is exactly the one asked for -----
+
+    def _ramp(self, start, end, seconds, done=None):
+        """end None: the volume asked for, even if it changes during the fade."""
+        self._fade_from, self._fade_to, self._fade_seconds, self._fade_done = start, end, seconds, done
+        self.player.volume = start
+        self._fade_clock.start()
+        self._fade_timer.start()
+
+    def _fade_step(self):
+        t = min(1.0, self._fade_clock.elapsed() / 1000 / self._fade_seconds)
+        end = self._volume if self._fade_to is None else self._fade_to
+        self.player.volume = self._fade_from + (end - self._fade_from) * t
+        if t >= 1.0:
+            self._fade_timer.stop()
+            done, self._fade_done = self._fade_done, None
+            if done is not None:
+                done()
+            else:
+                self.player.volume = self._volume
+
+    def _cancel_fade(self):
+        if self._fade_timer.isActive() or self._pausing:
+            self._fade_timer.stop()
+            self._fade_done = None
+            self._pausing = False
+            self.player.volume = self._volume
 
     def set_normalization(self, mode):
         """'off', 'track' or 'album'. Applies to the current track now and to the next one."""
@@ -218,6 +284,7 @@ class Engine(QObject):
         self.player.af = filter_graph(gains) if gains is not None else ""
 
     def close(self):
+        self._fade_timer.stop()
         self._close_track(False)
         self.player.terminate()
 
@@ -238,6 +305,7 @@ class Engine(QObject):
         """Play 'track' right now, replacing whatever mpv had."""
         self._entries.clear()
         self._preloaded_id = None
+        self._cancel_fade()
         self.player.pause = paused
         self._playing_id = self._append(track, "replace", start)
         self._begin(track, start)

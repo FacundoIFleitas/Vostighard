@@ -69,6 +69,17 @@ class VostighardApp : Application(), SingletonImageLoader.Factory {
         getSharedPreferences("player", MODE_PRIVATE).edit { putString("mode", mode) }
     }
 
+    private val fadeState by lazy {
+        MutableStateFlow(getSharedPreferences("player", MODE_PRIVATE).getBoolean("fade_pause", true))
+    }
+    /** Soften pausing and resuming. */
+    val fadePause: StateFlow<Boolean> get() = fadeState
+
+    fun setFadePause(on: Boolean) {
+        fadeState.value = on
+        getSharedPreferences("player", MODE_PRIVATE).edit { putBoolean("fade_pause", on) }
+    }
+
     private val normalizationState by lazy {
         MutableStateFlow(getSharedPreferences("player", MODE_PRIVATE).getString("normalization", "off") ?: "off")
     }

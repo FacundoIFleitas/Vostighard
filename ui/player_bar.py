@@ -163,6 +163,7 @@ class PlayerBarMixin:
         self.volume.setValue(start_volume)
         self.volume_text.setText(str(start_volume))
         e.set_volume(start_volume)
+        e.fade = settings.value("fade_pause", "true") == "true"
         self.volume.valueChanged.connect(self._on_volume)
         self.eq_enabled = settings.value("eq_enabled", "false") == "true"
         self.eq_gains = equalizer.decode(settings.value("eq_gains", ""))

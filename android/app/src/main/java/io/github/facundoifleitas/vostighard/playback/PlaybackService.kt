@@ -62,7 +62,7 @@ class PlaybackService : MediaSessionService() {
         val pc = PcPlayer(app, scope)
         this.pc = pc
         app.pc.value = pc
-        val phoneOrder = ServerOrder(player, sequencer)
+        val phoneOrder = ServerOrder(player, sequencer, app)
         val pcOrder = PcOrder(pc)
         session = MediaSession.Builder(this, if (app.outputKind.value == PC) pcOrder else phoneOrder)
             .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader.Builder(this).setDataSourceFactory(dataSource).build()))
@@ -102,7 +102,20 @@ class PlaybackService : MediaSessionService() {
     }
 
     /** Previous and next, from the app, the notification or a headset, ask the PC. */
-    private class ServerOrder(player: Player, private val sequencer: Sequencer) : ForwardingPlayer(player) {
+    private class ServerOrder(player: Player, private val sequencer: Sequencer, private val app: VostighardApp) :
+        ForwardingPlayer(player) {
+        private val fader = Fader(player)
+
+        override fun play() {
+            if (app.fadePause.value) fader.play() else { fader.cancel(); super.play() }
+        }
+
+        override fun pause() {
+            if (app.fadePause.value) fader.pause() else { fader.cancel(); super.pause() }
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) = if (playWhenReady) play() else pause()
+
         override fun seekToPrevious() = sequencer.previous()
         override fun seekToPreviousMediaItem() = sequencer.previous()
 

@@ -64,7 +64,7 @@ class RemoteControl(QObject):
             "track_id": t["id"] if t is not None else None,
             "position": e.position_now() if t is not None else 0.0,
             "duration": (t["duration"] or 0.0) if t is not None else 0.0,
-            "paused": t is None or bool(e.player.pause),
+            "paused": t is None or e.is_paused(),
             "mode": e.order.mode_name,
             "collection_id": e.collection_id,
             "queued": len(e.order.queue),

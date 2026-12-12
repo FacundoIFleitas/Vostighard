@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -146,10 +148,17 @@ private fun LibraryMenu(onUnpair: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var normalization by remember { mutableStateOf(false) }
+    val app = app()
+    val fade by app.fadePause.collectAsStateWithLifecycle()
     Box {
         IconButton(onClick = { open = true }) { Icon(Glyphs.More, contentDescription = "Más opciones") }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(text = { Text("Normalizar volumen") }, onClick = { open = false; normalization = true })
+            DropdownMenuItem(
+                text = { Text("Suavizar al pausar y reanudar") },
+                trailingIcon = { Checkbox(checked = fade, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = Orange)) },
+                onClick = { app.setFadePause(!fade) },
+            )
             DropdownMenuItem(text = { Text("Desvincular este celular") }, onClick = { open = false; confirm = true })
         }
     }

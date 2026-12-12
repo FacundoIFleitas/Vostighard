@@ -795,3 +795,55 @@ def test_a_termination_signal_closes_like_the_window_does(window, qapp):
             signal.signal(s, handler)
     assert int(QSettings("Vostighard", "Vostighard").value("resume/track_id")) == tracks[1]["id"]
     assert (window.backup_dir / "colecciones.json").exists()
+
+
+def playing_almendra(window):
+    tracks = col.tracks_of_album(window.con, album_id(window, "Almendra"))
+    window.engine.play(tracks[0], tracks)
+    assert wait_for(lambda: window.engine.player.time_pos is not None)
+    return tracks
+
+
+def test_pausing_fades_out_and_resuming_fades_in(window):
+    e = window.engine
+    window.volume.setValue(80)
+    playing_almendra(window)
+    e.toggle_pause()
+    assert e.is_paused() and not e.player.pause      # still sounding, going down
+    assert wait_for(lambda: e.player.pause)
+    assert e.player.volume == 80                     # back to the asked volume while paused
+
+    e.toggle_pause()
+    assert not e.player.pause and e.player.volume < 80
+    window.volume.setValue(60)                       # moved during the fade: it ends there
+    assert wait_for(lambda: not e._fade_timer.isActive())
+    assert e.player.volume == 60
+
+
+def test_resuming_halfway_through_a_fade_out_goes_back_up(window):
+    e = window.engine
+    playing_almendra(window)
+    e.pause()
+    e.resume()
+    assert not e.is_paused()
+    assert wait_for(lambda: not e._fade_timer.isActive())
+    assert not e.player.pause and e.player.volume == window.volume.value()
+
+
+def test_changing_track_during_a_fade_leaves_the_volume_whole(window):
+    e = window.engine
+    window.btn_bit_perfect.setChecked(True)
+    playing_almendra(window)
+    e.pause()
+    e.next()
+    assert not e.is_paused() and e.player.volume == 100
+
+
+def test_without_fades_pause_is_immediate(window):
+    e = window.engine
+    e.fade = False
+    playing_almendra(window)
+    e.pause()
+    assert e.player.pause
+    e.resume()
+    assert not e.player.pause and e.player.volume == window.volume.value()

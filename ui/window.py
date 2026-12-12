@@ -1611,6 +1611,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             self._measure_loudness()   # a phone may have been paired
             return
         dialog.save()
+        self.engine.fade = dialog.fade.isChecked()
         self._apply_normalization()
         folder = dialog.folder.text()
         if folder and folder != str(self.music_root):
