@@ -32,7 +32,7 @@ def test_everything_but_info_needs_a_paired_device(setup):
     for url in ("/api/v1/me", "/api/v1/library", "/api/v1/tracks/1/stream", "/api/v1/covers/artist/1"):
         assert stranger.get(url).status_code == 401
         assert stranger.get(url, headers={"Authorization": "Bearer inventada"}).status_code == 401
-    assert client.get("/api/v1/me").json() == {"device": "Celular"}
+    assert client.get("/api/v1/me").json() == {"device": "Celular", "guest": False}
     assert devices.list_all(con)[0]["last_seen"] is not None
 
 
@@ -276,6 +276,7 @@ def remote(tmp_path, library):
     con = connect(db)
     import_library(con, library)
     fake = FakeDesktop(con)
+    fake.con = con
     client = TestClient(create_app(db, cover_cache=tmp_path / "covers", desktop=fake))
     client.headers["Authorization"] = f"Bearer {devices.pair(con, 'Celular')}"
     return client, fake
@@ -439,3 +440,93 @@ def test_most_played_can_be_listed_and_played(setup):
     assert [(r["track"]["id"], r["plays"]) for r in rows] == [(ids[2], 3), (ids[0], 1)]
     state = start(client, kind="most_played", id=0, mode="sequential")
     assert state["current"]["id"] == ids[2] and state["next"]["id"] == ids[0]
+
+
+def test_a_guest_listens_but_does_not_edit_control_the_pc_or_count_plays(remote):
+    client, fake = remote
+    fake.open = True
+    con = fake.con
+    guest = TestClient(client.app)
+    guest.headers["Authorization"] = f"Bearer {devices.pair(con, 'Invitado', guest=True)}"
+    assert guest.get("/api/v1/me").json() == {"device": "Invitado", "guest": True}
+
+    cid = col.create(con, "Todo")
+    col.add(con, cid, "artist", ids(con, "artists", "name", "Pappo"))
+    state = start(guest, kind="collection", id=cid, mode="decay")
+    assert guest.post("/api/v1/session/listened", json={"track_id": state["current"]["id"]}).json() == {"ok": True}
+    assert con.execute("SELECT COUNT(*) FROM play_stats").fetchone()[0] == 0
+    assert con.execute("SELECT COUNT(*) FROM track_weights").fetchone()[0] == 0
+    assert guest.get(f"/api/v1/collections/{cid}").status_code == 200
+    assert guest.get("/api/v1/most_played").status_code == 200
+
+    album = {"kind": "album", "id": ids(con, "albums", "title", "Pappo's Blues Vol 1")}
+    refused = [guest.post("/api/v1/collections", json={"name": "Mía"}),
+               guest.post(f"/api/v1/collections/{cid}/add", json={"refs": [album]}),
+               guest.post(f"/api/v1/collections/{cid}/take_out", json=album),
+               guest.get("/api/v1/remote"), guest.post("/api/v1/remote/pause"), guest.post("/api/v1/remote/open"),
+               guest.post("/api/v1/handoff/to_phone"), guest.post("/api/v1/handoff/to_pc", json={})]
+    assert {r.status_code for r in refused} == {403}
+    assert "invitado" in refused[0].json()["detail"]
+    assert fake.calls == [] and len(col.list_all(con)) == 1
+
+    devices.set_guest(con, devices.list_all(con)[-1]["id"], False)
+    assert guest.get("/api/v1/remote").status_code == 200
+
+
+def test_wrong_keys_from_one_address_are_slowed_down(setup):
+    client, _, _ = setup
+    from server import guard
+    for _ in range(guard.ALLOWED_FAILURES):
+        assert client.get("/api/v1/me", headers={"Authorization": "Bearer inventada"}).status_code == 401
+    assert client.get("/api/v1/me", headers={"Authorization": "Bearer inventada"}).status_code == 429
+    assert client.get("/api/v1/me").status_code == 429   # even the right key, from that address
+    assert client.get("/api/v1/info").status_code == 200
+
+
+def test_failed_keys_are_counted_per_address_and_forgotten():
+    from server.guard import FailedKeys
+    now = [0.0]
+    keys = FailedKeys(allowed=3, window=60, clock=lambda: now[0])
+    for _ in range(3):
+        keys.failed("1.2.3.4")
+    assert keys.blocked("1.2.3.4") and not keys.blocked("5.6.7.8")
+    now[0] = 61
+    assert not keys.blocked("1.2.3.4") and not keys.by_address
+
+
+def test_behind_the_tailscale_proxy_the_forwarded_address_counts():
+    from types import SimpleNamespace
+    from server.guard import client_address
+
+    def request(host, forwarded=None):
+        headers = {"x-forwarded-for": forwarded} if forwarded else {}
+        return SimpleNamespace(client=SimpleNamespace(host=host), headers=headers)
+
+    assert client_address(request("127.0.0.1", "203.0.113.9")) == "203.0.113.9"
+    assert client_address(request("127.0.0.1", "10.0.0.1, 203.0.113.9")) == "203.0.113.9"
+    assert client_address(request("100.64.0.7", "203.0.113.9")) == "100.64.0.7"   # only the local proxy is trusted
+    assert client_address(request("127.0.0.1")) == "127.0.0.1"
+
+
+def test_how_tailscale_publishes_the_server(monkeypatch):
+    import json
+    import subprocess
+    from types import SimpleNamespace
+    from server import publish
+
+    def tailscale(config):
+        monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=json.dumps(config)))
+
+    web = {"pc.tail.ts.net:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8765"}}}}
+    tailscale({})
+    assert publish.status() is None
+    tailscale({"Web": web})
+    assert publish.status() == publish.PRIVATE
+    tailscale({"Web": web, "AllowFunnel": {"pc.tail.ts.net:443": True}})
+    assert publish.status() == publish.EASY
+
+    assert publish.commands(publish.EASY, None) == [["tailscale", "funnel", "--bg", "--yes", "8765"]]
+    assert publish.commands(publish.PRIVATE, None) == [["tailscale", "serve", "--bg", "--yes", "8765"]]
+    assert publish.commands(publish.PRIVATE, publish.EASY)[0] == ["tailscale", "funnel", "--https=443", "off"]
+    assert publish.CONSENT_LINK.search("visit:\n\n   https://login.tailscale.com/f/funnel?node=abc\n").group() \
+        == "https://login.tailscale.com/f/funnel?node=abc"

@@ -1,7 +1,7 @@
 """Vostighard server for the Android app.
 
   python -m server                 run it (on 127.0.0.1; `tailscale serve` publishes it)
-  python -m server pair "Celular"  pair a device: shows a QR code for the app
+  python -m server pair "Celular"  pair a device: shows a QR code for the app (--guest: only listens)
   python -m server devices         list paired devices
   python -m server revoke N        unpair device number N
 """
@@ -34,6 +34,8 @@ def main():
     sub = parser.add_subparsers(dest="command")
     pair = sub.add_parser("pair", help="vincular un dispositivo")
     pair.add_argument("name", help="nombre del dispositivo, por ejemplo Celular")
+    pair.add_argument("--guest", action="store_true",
+                      help="invitado: solo escucha (no suma escuchas, no edita colecciones ni maneja la PC)")
     sub.add_parser("devices", help="dispositivos vinculados")
     revoke = sub.add_parser("revoke", help="desvincular un dispositivo")
     revoke.add_argument("id", type=int)
@@ -50,7 +52,7 @@ def main():
         url = devices.tailscale_url()
         if url is None:
             sys.exit("No encuentro Tailscale en esta PC: instalalo y conectalo con 'sudo tailscale up'.")
-        token = devices.pair(con, args.name)
+        token = devices.pair(con, args.name, guest=args.guest)
         payload = devices.pairing_code(url, token)
         print(f"Dispositivo «{args.name}» vinculado. Escaneá este código con la app de Vostighard:\n")
         show_qr(payload)
@@ -61,7 +63,8 @@ def main():
         if not rows:
             print("No hay dispositivos vinculados.")
         for d in rows:
-            print(f"{d['id']}. {d['name']}  (vinculado {when(d['created'])}, última conexión {when(d['last_seen'])})")
+            kind = "invitado, " if d["guest"] else ""
+            print(f"{d['id']}. {d['name']}  ({kind}vinculado {when(d['created'])}, última conexión {when(d['last_seen'])})")
     elif args.command == "revoke":
         print("Desvinculado." if devices.revoke(con, args.id) else "No existe ese dispositivo.")
 

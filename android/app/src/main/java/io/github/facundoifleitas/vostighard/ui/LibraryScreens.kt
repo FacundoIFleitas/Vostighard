@@ -276,6 +276,7 @@ fun TrackRow(
 ) {
     val app = app()
     val output by app.output.collectAsStateWithLifecycle()
+    val guest by app.guest.collectAsStateWithLifecycle()
     var menu by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     val playing = player?.mediaId == track.id.toString()
@@ -308,11 +309,13 @@ fun TrackRow(
                 menu = false
                 output?.queue(listOf(track.id), playNext = false)
             })
-            DropdownMenuItem(text = { Text("Agregar a una colección…") }, onClick = {
-                menu = false
-                adding = true
-            })
-            if (takeOut != null) {
+            if (!guest) {
+                DropdownMenuItem(text = { Text("Agregar a una colección…") }, onClick = {
+                    menu = false
+                    adding = true
+                })
+            }
+            if (takeOut != null && !guest) {
                 DropdownMenuItem(text = { Text("Quitar de la colección") }, onClick = {
                     menu = false
                     takeOut()

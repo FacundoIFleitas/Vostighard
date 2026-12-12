@@ -129,10 +129,15 @@ Un tema cuenta como **escuchado** si sonó 30 segundos, o la mitad si es más co
 
 ## En el celular
 
-Hay una app de Android, en la carpeta `android/`, para escuchar la música de la PC desde el celular en cualquier lugar con internet, a través de [Tailscale](https://tailscale.com) (una red privada entre tus dispositivos: nada queda publicado en internet). Pasos:
+Hay una app de Android, en la carpeta `android/`, para escuchar la música de la PC desde el celular en cualquier lugar con internet. La PC se publica con [Tailscale](https://tailscale.com), que le da una dirección fija con HTTPS sin tocar el router. Hay dos formas de conexión, y se cambia cuando quieras en **Configuración → Celulares**:
 
-1. Instalá Tailscale en la PC y en el celular, con la misma cuenta, y activá en su consola **MagicDNS** y **HTTPS Certificates**.
-2. En la PC, este comando deja el servidor andando y publicado en tu red. Depende de cómo instalaste Vostighard:
+- **Fácil** (la de entrada): el celular solo necesita la app y escanear el código. La dirección queda en internet, pero nadie entra sin el código de un celular vinculado (una clave imposible de adivinar; además, quien pruebe claves al azar queda frenado un rato).
+- **Privada**: el servidor solo se ve dentro de tu red de Tailscale. Cada celular necesita Tailscale, con tu cuenta o con la PC compartida desde la consola de Tailscale (Machines → ⋯ → Share). Es la más segura.
+
+Pasos:
+
+1. Instalá Tailscale en la PC (`sudo tailscale up`) y activá en su consola **MagicDNS** y **HTTPS Certificates**.
+2. En la PC, este comando deja el servidor andando y publicado. Depende de cómo instalaste Vostighard:
    - **Con el paquete `.deb`:**
      ```bash
      cd /usr/share/vostighard && python3 -m tools.install_server
@@ -141,9 +146,11 @@ Hay una app de Android, en la carpeta `android/`, para escuchar la música de la
      ```bash
      cd Vostighard && .venv/bin/python -m tools.install_server
      ```
-   Si al final avisa que falló Tailscale, corré `sudo tailscale set --operator=$USER` y repetí el comando.
+   La primera vez, Tailscale muestra un enlace para permitir la conexión fácil (Funnel): abrilo, aceptá, y el comando termina solo. Para la conexión privada desde el principio, agregá `--private`. Si al final avisa que falló Tailscale, corré `sudo tailscale set --operator=$USER` y repetí el comando.
 3. Instalá la app en el celular: el APK está en la página de [Releases](https://github.com/FacundoIFleitas/Vostighard/releases) (Android pide permitir instalar apps de esa fuente).
-4. En Vostighard, **Configuración → Celulares → Vincular un celular** muestra un código QR: escanealo desde la app. En esa misma ventana ves los celulares vinculados y los desvinculás. (Desde la terminal, en la misma carpeta y con el mismo Python del paso 2: `-m server pair "Celular"`, `-m server devices` y `-m server revoke N`.)
+4. En Vostighard, **Configuración → Celulares → Vincular un celular** pide un nombre y muestra un código QR: escanealo desde la app. Si el celular está en otra casa, mandale una foto del código y que la escanee desde otra pantalla; ya vinculado, borrá el mensaje. En esa misma ventana ves los celulares vinculados y los desvinculás. (Desde la terminal, en la misma carpeta y con el mismo Python del paso 2: `-m server pair "Celular"`, `-m server devices` y `-m server revoke N`.)
+
+**Invitados.** Al vincular, la casilla **Invitado: solo escucha** viene marcada: es para el celular de otra persona. Un invitado escucha toda la biblioteca y las colecciones, pero no suma a tus "Escuchas", no cambia el aleatorio de tus colecciones, no las edita y no maneja la PC. Para tus propios celulares, destildala (o después, en la lista: **Hacer propio**).
 
 En el celular están la biblioteca (con tus carpetas) y las colecciones, con los mismos tres modos. El orden lo decide la PC, así que el decaimiento funciona igual que en la computadora: lo que escuchás en el celular cuenta en "Escuchas" y baja la probabilidad del tema en esa colección. Manteniendo apretado un tema: "Reproducir a continuación" o "Agregar a la cola". La lupa de la biblioteca busca artistas, discos y temas. Las colecciones también se arman desde el celular: el botón **A una colección** de un disco o un artista, o manteniendo apretado un tema → "Agregar a una colección…", que permite elegir una o crear una nueva; si algo ya estaba, pregunta lo mismo que la PC (agregar todo u omitir lo que ya está). Dentro de una colección, tocando un artista o un disco se abre como en el árbol de la PC, y manteniendo apretado un artista, disco o tema se quita; así se puede sacar un solo disco (o tema) de un artista entero. Lo que quitaste de adentro queda en gris, y manteniéndolo apretado se vuelve a incluir. La PC muestra el cambio al instante. En Colecciones está también **Más escuchados**: los 100 temas que más sonaron, con sus escuchas, para reproducirlos en cualquier modo. Desde la pantalla de lo que suena, el ícono de la cola muestra lo que viene: tocando un tema salta a él, y manteniendo apretado uno de la cola se quita. Al abrir la app queda cargado, en pausa y en el mismo segundo, lo último que sonaba.
 
@@ -223,7 +230,7 @@ Se ejecutan desde la carpeta del proyecto con `.venv/bin/python -m tools.<nombre
 | Herramienta | Para qué sirve |
 |---|---|
 | `install_desktop` | Agrega Vostighard al menú de aplicaciones (instalación desde el código) |
-| `install_server` | Deja corriendo el servidor para el celular y lo publica en tu red de Tailscale |
+| `install_server [--private]` | Deja corriendo el servidor para el celular y lo publica con Tailscale (por internet, o solo en tu red con `--private`) |
 | `build_apk` | Arma el APK firmado de la app del celular en la carpeta `dist/` |
 | `build_deb` | Arma el paquete `.deb` en la carpeta `dist/` |
 | `restore_backup [n]` | Lista o restaura copias de seguridad |

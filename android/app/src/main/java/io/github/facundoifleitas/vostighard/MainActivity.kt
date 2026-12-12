@@ -92,6 +92,7 @@ private fun Root() {
         return
     }
     val api = remember(paired) { Api(paired, app.http) }
+    LaunchedEffect(api) { runCatching { api.me() }.onSuccess { app.setGuest(it.guest) } }
     CompositionLocalProvider(LocalApi provides api) { Main() }
 }
 
@@ -132,6 +133,7 @@ private fun Main() {
                     onUnpair = {
                         app.sequencer.value?.stop()
                         app.pairing.forget()
+                        app.setGuest(false)
                     },
                 )
             }

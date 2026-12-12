@@ -93,7 +93,8 @@ CREATE TABLE IF NOT EXISTS devices (
     name       TEXT NOT NULL,
     token_hash TEXT NOT NULL UNIQUE,
     created    REAL NOT NULL,
-    last_seen  REAL
+    last_seen  REAL,
+    guest      INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_albums_artist ON albums(artist_id);
@@ -131,4 +132,6 @@ def _migrate(con):
                 con.execute(f"ALTER TABLE {table} RENAME COLUMN {old} TO {new}")
     if _columns(con, "tracks") and "mtime" not in _columns(con, "tracks"):
         con.execute("ALTER TABLE tracks ADD COLUMN mtime REAL")
+    if _columns(con, "devices") and "guest" not in _columns(con, "devices"):
+        con.execute("ALTER TABLE devices ADD COLUMN guest INTEGER NOT NULL DEFAULT 0")
     con.commit()

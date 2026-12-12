@@ -40,7 +40,9 @@ import io.github.facundoifleitas.vostighard.playback.PcStatus
 @Composable
 fun OutputButton() {
     val kind by app().outputKind.collectAsStateWithLifecycle()
+    val guest by app().guest.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf(false) }
+    if (guest) return
     IconButton(onClick = { open = true }) {
         Icon(Glyphs.Output, contentDescription = "Dónde suena", tint = if (kind == PC) Orange else TextColor)
     }

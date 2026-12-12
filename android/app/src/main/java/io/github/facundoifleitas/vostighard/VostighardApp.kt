@@ -90,6 +90,18 @@ class VostighardApp : Application(), SingletonImageLoader.Factory {
         getSharedPreferences("player", MODE_PRIVATE).edit { putString("normalization", mode) }
     }
 
+    private val guestState by lazy {
+        MutableStateFlow(getSharedPreferences("player", MODE_PRIVATE).getBoolean("guest", false))
+    }
+    /** A guest's phone only listens: no collection editing, no PC control (the PC refuses them too). */
+    val guest: StateFlow<Boolean> get() = guestState
+
+    fun setGuest(on: Boolean) {
+        guestState.value = on
+        getSharedPreferences("player", MODE_PRIVATE).edit { putBoolean("guest", on) }
+        if (on && outputKind.value != PHONE) setOutputKind(PHONE)
+    }
+
     private val noticeFlow = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val notices: SharedFlow<String> get() = noticeFlow
 

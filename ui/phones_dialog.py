@@ -1,12 +1,13 @@
 import urllib.request
 from datetime import datetime
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QProcess, Qt
 from PySide6.QtGui import QColor, QImage, QPixmap
-from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QInputDialog, QLabel, QListWidget,
-                               QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
+                               QRadioButton, QVBoxLayout)
 
-from server import PORT, devices
+from server import PORT, devices, publish
 
 QR_MODULE = 8   # pixels per QR square
 
@@ -67,6 +68,32 @@ class QrDialog(QDialog):
         lay.addWidget(buttons)
 
 
+class PairDialog(QDialog):
+    """Name of the phone, and whether it is a guest's."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Vincular celular")
+        self.name = QLineEdit("Celular")
+        self.name.selectAll()
+        self.guest = QCheckBox("Invitado: solo escucha")
+        self.guest.setChecked(True)
+        help_ = QLabel("Un invitado no suma escuchas ni cambia el aleatorio de tus colecciones, no las edita "
+                       "y no maneja esta PC.\nDestildalo solo para tus propios celulares.")
+        help_.setObjectName("help")
+        help_.setWordWrap(True)
+        form = QFormLayout(self)
+        form.addRow("Nombre", self.name)
+        form.addRow("", self.guest)
+        form.addRow("", help_)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("Mostrar código")
+        buttons.button(QDialogButtonBox.Cancel).setText("Cancelar")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+
 class PhonesDialog(QDialog):
     """Pair phones with a QR code, see them and unpair them. Changes apply at once."""
 
@@ -86,10 +113,26 @@ class PhonesDialog(QDialog):
         pair.clicked.connect(self._pair)
         self.revoke = QPushButton("Desvincular")
         self.revoke.clicked.connect(self._revoke)
+        self.guest = QPushButton()
+        self.guest.clicked.connect(self._toggle_guest)
         row = QHBoxLayout()
         row.addWidget(pair)
         row.addStretch(1)
+        row.addWidget(self.guest)
         row.addWidget(self.revoke)
+
+        self.easy = QRadioButton("Fácil: cualquier celular con el código se conecta por internet")
+        self.private = QRadioButton("Privada: solo celulares con Tailscale en tu cuenta (más segura)")
+        self.modes = QButtonGroup(self)
+        self.modes.addButton(self.easy)
+        self.modes.addButton(self.private)
+        self.modes.buttonClicked.connect(self._change_connection)
+        self.connection = QLabel()
+        self.connection.setObjectName("help")
+        self.connection.setWordWrap(True)
+        self.connection.setOpenExternalLinks(True)
+        self.connection.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self.process = None
 
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.button(QDialogButtonBox.Close).setText("Cerrar")
@@ -97,17 +140,85 @@ class PhonesDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.addWidget(self.list, 1)
         lay.addLayout(row)
+        title = QLabel("Conexión")
+        title.setObjectName("section")
+        lay.addWidget(title)
+        lay.addWidget(self.easy)
+        lay.addWidget(self.private)
+        lay.addWidget(self.connection)
         lay.addWidget(self.status)
         lay.addWidget(buttons)
         self._refresh()
+        self._show_connection(publish.status())
+
+    def _show_connection(self, mode, note=None):
+        for button in (self.easy, self.private):
+            button.setEnabled(self.process is None)
+        self.easy.setChecked(mode == publish.EASY)
+        self.private.setChecked(mode == publish.PRIVATE)
+        if note:
+            self.connection.setText(note)
+        elif mode == publish.EASY:
+            self.connection.setText("Para conectar un celular alcanza con la app y el código. "
+                                    "Nadie entra sin el código de un celular vinculado.")
+        elif mode == publish.PRIVATE:
+            self.connection.setText("Cada celular necesita Tailscale, con tu cuenta o con esta PC compartida.")
+        else:
+            self.connection.setText("Tailscale no está publicando el servidor: elegí una de las dos.")
+
+    def _change_connection(self, button):
+        if self.process is not None:
+            return
+        steps = publish.commands(publish.EASY if button is self.easy else publish.PRIVATE, publish.status())
+        self.process = QProcess(self)
+        self.process.setProcessChannelMode(QProcess.MergedChannels)
+        self._show_connection(None, "Cambiando la conexión…")
+        output = []
+
+        def read():
+            output.append(bytes(self.process.readAll()).decode(errors="replace"))
+            link = publish.CONSENT_LINK.search("".join(output))
+            if link:
+                self.connection.setText(
+                    f'Tailscale pide permiso una sola vez para publicar por internet: <a href="{link.group()}">'
+                    "abrí este enlace</a> y aceptá. Esto sigue solo cuando termines.")
+
+        def finished(code, _status):
+            if code == 0 and steps:
+                start()
+                return
+            self.process = None
+            failed = None if code == 0 else ("No se pudo cambiar: " + "".join(output).strip()[-300:]
+                                             + "\nSi es un permiso: sudo tailscale set --operator=$USER")
+            self._show_connection(publish.status(), failed)
+
+        def start():
+            command = steps.pop(0)
+            self.process.start(command[0], command[1:])
+
+        self.process.readyRead.connect(read)
+        self.process.finished.connect(finished)
+        self.process.errorOccurred.connect(
+            lambda error: error == QProcess.FailedToStart and finished(1, None))
+        start()
+
+    def done(self, result):
+        if self.process is not None:
+            self.process.finished.disconnect()
+            self.process.kill()
+            self.process.waitForFinished(1000)
+            self.process = None
+        super().done(result)
 
     def _refresh(self):
         self.list.clear()
         for d in devices.list_all(self.con):
-            item = QListWidgetItem(f"{d['name']}   ·   vinculado {when(d['created'])}, "
+            kind = "invitado   ·   " if d["guest"] else ""
+            item = QListWidgetItem(f"{d['name']}   ·   {kind}vinculado {when(d['created'])}, "
                                    f"última conexión {when(d['last_seen'])}")
             item.setData(Qt.UserRole, d["id"])
             item.setData(Qt.UserRole + 1, d["name"])
+            item.setData(Qt.UserRole + 2, bool(d["guest"]))
             self.list.addItem(item)
         if not self.list.count():
             self.list.addItem(QListWidgetItem("Ningún celular vinculado"))
@@ -116,13 +227,22 @@ class PhonesDialog(QDialog):
         if not server_running():
             notes.append("El servidor para el celular no está andando: instalalo con "
                          "python -m tools.install_server.")
-        notes.append("Escuchar desde el celular necesita Tailscale en la PC y en el celular, con la misma cuenta.")
         self.status.setText("\n".join(notes))
         self._update_buttons()
 
     def _update_buttons(self):
         item = self.list.currentItem()
-        self.revoke.setEnabled(bool(self.list.selectedItems()) and item.data(Qt.UserRole) is not None)
+        chosen = bool(self.list.selectedItems()) and item.data(Qt.UserRole) is not None
+        self.revoke.setEnabled(chosen)
+        self.guest.setEnabled(chosen)
+        self.guest.setText("Hacer propio" if chosen and item.data(Qt.UserRole + 2) else "Hacer invitado")
+
+    def _toggle_guest(self):
+        item = self.list.currentItem()
+        devices.set_guest(self.con, item.data(Qt.UserRole), not item.data(Qt.UserRole + 2))
+        row = self.list.currentRow()
+        self._refresh()
+        self.list.setCurrentRow(row)
 
     def _pair(self):
         url = devices.tailscale_url()
@@ -130,11 +250,11 @@ class PhonesDialog(QDialog):
             QMessageBox.warning(self, "Vincular celular",
                                 "No encuentro Tailscale en esta PC: instalalo y conectalo con «sudo tailscale up».")
             return
-        name, ok = QInputDialog.getText(self, "Vincular celular", "Nombre del celular:", text="Celular")
-        name = name.strip()
-        if not ok or not name:
+        dialog = PairDialog(self)
+        name = dialog.name.text().strip() if dialog.exec() == QDialog.Accepted else ""
+        if not name:
             return
-        token = devices.pair(self.con, name)
+        token = devices.pair(self.con, name, guest=dialog.guest.isChecked())
         self._refresh()
         QrDialog(self, name, devices.pairing_code(url, token)).exec()
 

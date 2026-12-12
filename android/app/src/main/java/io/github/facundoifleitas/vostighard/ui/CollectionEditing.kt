@@ -1,5 +1,6 @@
 package io.github.facundoifleitas.vostighard.ui
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,6 +43,8 @@ private sealed interface Step {
 @Composable
 fun AddToCollectionButton(ref: SourceRef, what: String) {
     var open by remember { mutableStateOf(false) }
+    val guest by app().guest.collectAsStateWithLifecycle()
+    if (guest) return
     OutlinedButton(onClick = { open = true }) { Text("A una colección") }
     if (open) AddToCollectionDialog(listOf(ref), what) { open = false }
 }

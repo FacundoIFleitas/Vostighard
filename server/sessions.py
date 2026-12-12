@@ -156,16 +156,19 @@ class Sessions:
             session.order.dequeue(track)
             return session.state()
 
-    def listened(self, con, device_id, track_id):
-        """Count a play; in a collection's decay mode, lower its weight like the desktop does."""
+    def listened(self, con, device_id, track_id, record=True):
+        """Count a play; in a collection's decay mode, lower its weight like the desktop does.
+        Without record (a guest) only this session's order notices it."""
         session = self.get(device_id)
         with session.lock:
             order = session.order
             track = next((t for t in order.history if t["id"] == track_id), None)
             if track is None:
                 raise SessionError("Ese tema no sonó en esta sesión")
-            stats.record(con, track_id)
             order.mode.register(track)
+            if not record:
+                return
+            stats.record(con, track_id)
             if session.collection_id is not None and isinstance(order.mode, DecayShuffle):
                 weights.save(con, session.collection_id, order.mode.weights)
 

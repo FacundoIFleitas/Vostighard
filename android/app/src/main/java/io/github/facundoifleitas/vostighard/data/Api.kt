@@ -31,7 +31,7 @@ class RefusedException(message: String) : IOException(message)
 class PcClosedException : IOException("La PC no tiene Vostighard abierto")
 
 @Serializable
-data class Me(val device: String)
+data class Me(val device: String, val guest: Boolean = false)
 
 @Serializable
 data class Folder(val id: Long, val name: String)

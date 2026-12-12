@@ -10,11 +10,12 @@ def _hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def pair(con, name):
-    """Register a device; returns its token (shown once, never stored)."""
+def pair(con, name, guest=False):
+    """Register a device; returns its token (shown once, never stored).
+    A guest only listens: it cannot edit collections, control the PC or count plays."""
     token = secrets.token_urlsafe(32)
-    con.execute("INSERT INTO devices (name, token_hash, created) VALUES (?, ?, ?)",
-                (name, _hash(token), time.time()))
+    con.execute("INSERT INTO devices (name, token_hash, created, guest) VALUES (?, ?, ?, ?)",
+                (name, _hash(token), time.time(), int(guest)))
     con.commit()
     return token
 
@@ -23,7 +24,7 @@ def check(con, token):
     """The device row for a token, or None."""
     if not token:
         return None
-    return con.execute("SELECT id, name, created, last_seen FROM devices WHERE token_hash = ?",
+    return con.execute("SELECT id, name, created, last_seen, guest FROM devices WHERE token_hash = ?",
                        (_hash(token),)).fetchone()
 
 
@@ -33,7 +34,12 @@ def seen(con, device_id):
 
 
 def list_all(con):
-    return con.execute("SELECT id, name, created, last_seen FROM devices ORDER BY id").fetchall()
+    return con.execute("SELECT id, name, created, last_seen, guest FROM devices ORDER BY id").fetchall()
+
+
+def set_guest(con, device_id, guest):
+    con.execute("UPDATE devices SET guest = ? WHERE id = ?", (int(guest), device_id))
+    con.commit()
 
 
 def revoke(con, device_id):

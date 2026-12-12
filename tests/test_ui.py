@@ -751,25 +751,53 @@ def test_loudness_is_measured_for_a_paired_phone_even_with_normalization_off(win
 
 
 def test_phones_dialog_pairs_with_a_qr_and_revokes(window, monkeypatch):
-    from PySide6.QtWidgets import QLabel
-    from server import devices
+    from PySide6.QtWidgets import QDialog, QLabel
+    from server import devices, publish
     from ui import phones_dialog
-    from ui.phones_dialog import PhonesDialog
+    from ui.phones_dialog import PairDialog, PhonesDialog
     monkeypatch.setattr(devices, "tailscale_url", lambda: "https://pc.example.ts.net")
-    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Celular de prueba", True))
+    monkeypatch.setattr(publish, "status", lambda: publish.EASY)
+
+    def answer(self):
+        self.name.setText("Celular de prueba")
+        assert self.guest.isChecked()   # a new phone is a guest unless told otherwise
+        return QDialog.Accepted
+    monkeypatch.setattr(PairDialog, "exec", answer)
     shown = []
     monkeypatch.setattr(phones_dialog.QrDialog, "exec", lambda self: shown.append(self.findChildren(QLabel)))
     dialog = PhonesDialog(window, window.con)
-    assert not dialog.revoke.isEnabled()
+    assert dialog.easy.isChecked() and not dialog.private.isChecked()
+    assert not dialog.revoke.isEnabled() and not dialog.guest.isEnabled()
     dialog._pair()
-    assert [d["name"] for d in devices.list_all(window.con)] == ["Celular de prueba"]
+    assert [(d["name"], d["guest"]) for d in devices.list_all(window.con)] == [("Celular de prueba", 1)]
     assert shown and any(label.pixmap() is not None and not label.pixmap().isNull() for label in shown[0])
 
     dialog.list.setCurrentRow(0)
+    assert "invitado" in dialog.list.item(0).text() and dialog.guest.text() == "Hacer propio"
+    dialog._toggle_guest()
+    assert devices.list_all(window.con)[0]["guest"] == 0 and dialog.guest.text() == "Hacer invitado"
+    assert "invitado" not in dialog.list.item(0).text()
+
     assert dialog.revoke.isEnabled()
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
     dialog._revoke()
     assert devices.list_all(window.con) == []
+
+
+def test_phones_dialog_changes_the_connection_and_shows_tailscale_s_link(window, monkeypatch):
+    from server import publish
+    from ui.phones_dialog import PhonesDialog
+    monkeypatch.setattr(publish, "status", lambda: publish.PRIVATE)
+    script = "echo 'Funnel is not enabled. To enable, visit:'; echo '  https://login.tailscale.com/f/funnel?node=x'; sleep 0.3"
+    monkeypatch.setattr(publish, "commands", lambda mode, current: [["sh", "-c", script], ["true"]])
+    dialog = PhonesDialog(window, window.con)
+    assert dialog.private.isChecked()
+    dialog.easy.click()
+    assert wait_for(lambda: "login.tailscale.com/f/funnel" in dialog.connection.text())
+    assert not dialog.easy.isEnabled()   # one change at a time
+    monkeypatch.setattr(publish, "status", lambda: publish.EASY)
+    assert wait_for(lambda: dialog.process is None)
+    assert dialog.easy.isChecked() and dialog.easy.isEnabled() and "código" in dialog.connection.text()
 
 
 def test_pairing_code_is_what_the_app_reads():

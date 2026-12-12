@@ -15,6 +15,7 @@ from core.sources import tracks_by_ids
 from server import API_VERSION, devices
 from server.covers import CACHE_DIR, thumbnail
 from server.desktop import Desktop, DesktopClosed, DesktopError
+from server.guard import FailedKeys, client_address
 from server.sessions import SessionError, Sessions
 
 MEDIA_TYPES = {
@@ -61,12 +62,24 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         finally:
             con.close()
 
+    failed_keys = FailedKeys()
+
     def device(request: Request, con=Depends(db)):
+        address = client_address(request)
+        if failed_keys.blocked(address):
+            raise HTTPException(429, "Demasiados intentos: probá más tarde")
         auth = request.headers.get("authorization", "")
         found = devices.check(con, auth[7:] if auth.lower().startswith("bearer ") else "")
         if found is None:
+            failed_keys.failed(address)
             raise HTTPException(401, "Dispositivo no vinculado")
         return found
+
+    def owner(dev=Depends(device)):
+        """Editing collections and controlling the PC are not for guests."""
+        if dev["guest"]:
+            raise HTTPException(403, "Este celular es invitado: solo puede escuchar")
+        return dev
 
     app = FastAPI(title="Vostighard", docs_url=None, redoc_url=None, openapi_url=None)
     sessions = Sessions()
@@ -94,7 +107,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
     @api.get("/me")
     def me(dev=Depends(device), con=Depends(db)):
         devices.seen(con, dev["id"])
-        return {"device": dev["name"]}
+        return {"device": dev["name"], "guest": bool(dev["guest"])}
 
     @api.get("/library")
     def library(con=Depends(db)):
@@ -166,7 +179,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
             raise HTTPException(404, "No existe esa colección")
         return row["name"]
 
-    @api.post("/collections")
+    @api.post("/collections", dependencies=[Depends(owner)])
     def new_collection(name: str = Body(embed=True, max_length=100), con=Depends(db)):
         name = name.strip()
         if not name:
@@ -175,7 +188,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         tell_desktop()
         return {"id": collection_id, "name": name}
 
-    @api.post("/collections/{collection_id}/check")
+    @api.post("/collections/{collection_id}/check", dependencies=[Depends(owner)])
     def check_adding(collection_id: int, refs: list[dict] = Body(embed=True, max_length=500), con=Depends(db)):
         """What adding refs would repeat, so the phone can ask like the desktop does."""
         existing(con, collection_id)
@@ -185,7 +198,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
                 "direct": all(col.is_direct(con, collection_id, *r) for r in refs),
                 "nothing_new": not col.missing_refs(con, collection_id, refs)}
 
-    @api.post("/collections/{collection_id}/add")
+    @api.post("/collections/{collection_id}/add", dependencies=[Depends(owner)])
     def add_to_collection(collection_id: int, refs: list[dict] = Body(max_length=500),
                           skip_repeated: bool = Body(False), con=Depends(db)):
         name = existing(con, collection_id)
@@ -193,7 +206,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         tell_desktop(collection_id)
         return {"added": added, "name": name}
 
-    @api.post("/collections/{collection_id}/take_out")
+    @api.post("/collections/{collection_id}/take_out", dependencies=[Depends(owner)])
     def take_out_of_collection(collection_id: int, kind: str = Body(), id: int = Body(), con=Depends(db)):
         name = existing(con, collection_id)
         if kind not in col.KINDS:
@@ -203,7 +216,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         tell_desktop(collection_id)
         return {"name": name}
 
-    @api.post("/collections/{collection_id}/include")
+    @api.post("/collections/{collection_id}/include", dependencies=[Depends(owner)])
     def include_in_collection(collection_id: int, kind: str = Body(), id: int = Body(), con=Depends(db)):
         """Undo taking out an album or track that is in the collection through its artist or album."""
         name = existing(con, collection_id)
@@ -288,7 +301,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
 
     @api.post("/session/listened")
     def session_listened(track_id: int = Body(embed=True), dev=Depends(device), con=Depends(db)):
-        playing(con, lambda: sessions.listened(con, dev["id"], track_id))
+        playing(con, lambda: sessions.listened(con, dev["id"], track_id, record=not dev["guest"]))
         return {"ok": True}
 
     # ----- remote control of the desktop app -----
@@ -306,11 +319,11 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         t = state.get("track_id") and col.track(con, state["track_id"])
         return {**state, "track": _track(t) if t else None}
 
-    @api.get("/remote")
+    @api.get("/remote", dependencies=[Depends(owner)])
     def remote_state(con=Depends(db)):
         return pc(con, "state")
 
-    @api.post("/remote/open")
+    @api.post("/remote/open", dependencies=[Depends(owner)])
     def remote_open():
         try:
             desktop.open()
@@ -318,7 +331,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
             raise HTTPException(400, str(e))
         return {"ok": True}
 
-    @api.post("/remote/play")
+    @api.post("/remote/play", dependencies=[Depends(owner)])
     def remote_play(kind: str = Body(), id: int = Body(), mode: str | None = Body(None),
                     track_id: int | None = Body(None), con=Depends(db)):
         return pc(con, "play", {"kind": kind, "id": id, "mode": mode, "track_id": track_id})
@@ -329,46 +342,46 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         return endpoint
 
     for command in ("toggle", "pause", "resume", "next", "previous"):
-        api.add_api_route(f"/remote/{command}", simple(command), methods=["POST"])
+        api.add_api_route(f"/remote/{command}", simple(command), methods=["POST"], dependencies=[Depends(owner)])
 
-    @api.post("/remote/seek")
+    @api.post("/remote/seek", dependencies=[Depends(owner)])
     def remote_seek(seconds: float = Body(embed=True), con=Depends(db)):
         return pc(con, "seek", {"seconds": seconds})
 
-    @api.post("/remote/mode")
+    @api.post("/remote/mode", dependencies=[Depends(owner)])
     def remote_mode(mode: str = Body(embed=True), con=Depends(db)):
         return pc(con, "mode", {"mode": mode})
 
-    @api.post("/remote/queue")
+    @api.post("/remote/queue", dependencies=[Depends(owner)])
     def remote_queue(track_ids: list[int] = Body(max_length=5000), next: bool = Body(False), con=Depends(db)):
         return pc(con, "queue", {"track_ids": track_ids, "next": next})
 
-    @api.get("/remote/queue")
+    @api.get("/remote/queue", dependencies=[Depends(owner)])
     def remote_queue_view(con=Depends(db)):
         rows = pc(con, "view")["rows"]
         tracks = {t["id"]: t for t in tracks_by_ids(con, [r["track_id"] for r in rows if "track_id" in r])}
         return [{"header": r["header"]} if "header" in r else {"track": _track(tracks[r["track_id"]]), "state": r["state"]}
                 for r in rows if "header" in r or r["track_id"] in tracks]
 
-    @api.post("/remote/jump")
+    @api.post("/remote/jump", dependencies=[Depends(owner)])
     def remote_jump(track_id: int = Body(embed=True), con=Depends(db)):
         return pc(con, "jump", {"track_id": track_id})
 
-    @api.post("/remote/dequeue")
+    @api.post("/remote/dequeue", dependencies=[Depends(owner)])
     def remote_dequeue(track_id: int = Body(embed=True), con=Depends(db)):
         return pc(con, "dequeue", {"track_id": track_id})
 
-    @api.post("/remote/volume")
+    @api.post("/remote/volume", dependencies=[Depends(owner)])
     def remote_volume(value: int = Body(embed=True, ge=0, le=100), con=Depends(db)):
         return pc(con, "volume", {"value": value})
 
-    @api.post("/remote/bit_perfect")
+    @api.post("/remote/bit_perfect", dependencies=[Depends(owner)])
     def remote_bit_perfect(on: bool = Body(embed=True), con=Depends(db)):
         return pc(con, "bit_perfect", {"on": on})
 
     # ----- moving what plays between this phone and the PC -----
 
-    @api.post("/handoff/to_pc")
+    @api.post("/handoff/to_pc", dependencies=[Depends(owner)])
     def handoff_to_pc(position: float = Body(0.0), playing: bool = Body(True), dev=Depends(device), con=Depends(db)):
         """What this phone plays continues on the PC: same pool, mode, queue, track and second."""
         try:
@@ -381,7 +394,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
                                 "mode": snap["mode"], "queue_ids": snap["queue_ids"], "position": max(0.0, position),
                                 "paused": not playing, "collection_id": snap["collection_id"]})
 
-    @api.post("/handoff/to_phone")
+    @api.post("/handoff/to_phone", dependencies=[Depends(owner)])
     def handoff_to_phone(dev=Depends(device), con=Depends(db)):
         """What the PC plays continues on this phone; the PC pauses."""
         snap = pc(con, "snapshot")

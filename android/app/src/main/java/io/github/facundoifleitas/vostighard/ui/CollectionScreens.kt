@@ -100,6 +100,7 @@ fun CollectionScreen(collectionId: Long, player: PlayerState?, onBack: () -> Uni
     val api = LocalApi.current
     val app = app()
     val edits by app.collectionEdits.collectAsStateWithLifecycle()
+    val guest by app.guest.collectAsStateWithLifecycle()
     val open = remember(collectionId) { mutableStateListOf<String>() }
     Loaded(collectionId, { api.collection(collectionId) }) { first ->
         var c by remember { mutableStateOf(first) }
@@ -114,14 +115,15 @@ fun CollectionScreen(collectionId: Long, player: PlayerState?, onBack: () -> Uni
             }
         }
         val excluded = c.excluded.map { it.kind to it.id }.toSet()
-        val tree = Tree(c.id, excluded, open, player, onAlbum)
+        val tree = Tree(c.id, excluded, open, player, onAlbum, canEdit = !guest)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 12.dp)) {
             item {
                 ScreenHeader(c.name, onBack = onBack)
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     PlayButton("collection", c.id)
                     ModeSelector()
-                    Text("Tocá un artista o disco para abrirlo; mantené apretado algo para quitarlo de la colección.",
+                    Text(if (guest) "Tocá un artista o disco para abrirlo."
+                        else "Tocá un artista o disco para abrirlo; mantené apretado algo para quitarlo de la colección.",
                         color = Muted, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -129,9 +131,9 @@ fun CollectionScreen(collectionId: Long, player: PlayerState?, onBack: () -> Uni
             items(c.artists, key = { "artist-${it.id}" }) { a ->
                 val key = "artist-${a.id}"
                 Column {
-                    Node(api.cover("artist", a.id, 160), a.name, null, 0.dp, expanded = key in open, actions = listOf(
+                    Node(api.cover("artist", a.id, 160), a.name, null, 0.dp, expanded = key in open, actions = listOfNotNull(
                         "Ir al artista" to { onArtist(a.id) },
-                        "Quitar de la colección" to { takeOut(app, api, c.id, SourceRef("artist", a.id), a.name) },
+                        ("Quitar de la colección" to { takeOut(app, api, c.id, SourceRef("artist", a.id), a.name) }).takeIf { !guest },
                     )) { open.toggle(key) }
                     if (key in open) {
                         val artist by produceState<ArtistDetail?>(null, a.id) { value = fetch { api.artist(a.id) } }
@@ -170,6 +172,7 @@ private class Tree(
     val open: MutableList<String>,
     val player: PlayerState?,
     val onAlbum: (Long) -> Unit,
+    val canEdit: Boolean,
 ) {
     @Composable
     fun AlbumNode(al: Album, indent: Dp, direct: Boolean = false) {
@@ -182,8 +185,9 @@ private class Tree(
         Column {
             Node(
                 api.cover("album", al.id, 160), al.title, detail, indent, expanded = !out && key in open, faded = out,
-                actions = if (out) listOf("Volver a incluir" to { includeBack(app, api, collectionId, ref, al.title) })
-                else listOf("Ir al disco" to { onAlbum(al.id) }, "Quitar de la colección" to { takeOut(app, api, collectionId, ref, al.title) }),
+                actions = if (out) listOfNotNull(("Volver a incluir" to { includeBack(app, api, collectionId, ref, al.title) }).takeIf { canEdit })
+                else listOfNotNull("Ir al disco" to { onAlbum(al.id) },
+                    ("Quitar de la colección" to { takeOut(app, api, collectionId, ref, al.title) }).takeIf { canEdit }),
             ) { if (!out) open.toggle(key) }
             if (!out && key in open) {
                 val album by produceState<AlbumDetail?>(null, al.id) { value = fetch { api.album(al.id) } }
@@ -191,7 +195,7 @@ private class Tree(
                     val tref = SourceRef("track", t.id)
                     if (("track" to t.id) in excluded) {
                         Node(null, t.title, "${index + 1}", indent + INDENT, expanded = null, faded = true,
-                            actions = listOf("Volver a incluir" to { includeBack(app, api, collectionId, tref, t.title) })) {}
+                            actions = listOfNotNull(("Volver a incluir" to { includeBack(app, api, collectionId, tref, t.title) }).takeIf { canEdit })) {}
                     } else {
                         TrackRow(t, "${index + 1}", player, indent = indent + INDENT,
                             takeOut = { takeOut(app, api, collectionId, tref, t.title) }) {
@@ -221,7 +225,7 @@ private fun Node(
     Box {
         Row(
             Modifier.fillMaxWidth().alpha(if (faded) 0.4f else 1f)
-                .combinedClickable(onClick = onClick, onLongClick = { menu = true })
+                .combinedClickable(onClick = onClick, onLongClick = { menu = actions.isNotEmpty() })
                 .padding(start = 8.dp + indent, end = 16.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
