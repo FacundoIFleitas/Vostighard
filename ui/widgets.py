@@ -107,7 +107,7 @@ def drag_card(pixmap, title, subtitle, count, ratio=1.0):
 
 
 WHEEL_STEP_PX = 100       # one notch of the mouse wheel
-WHEEL_GLIDE_MS = 220
+WHEEL_GLIDE_MS = 300
 
 
 class SmoothWheel(QObject):
