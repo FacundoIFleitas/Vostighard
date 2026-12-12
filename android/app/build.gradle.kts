@@ -17,7 +17,7 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = 3
-        versionName = "0.2.1"
+        versionName = "0.3.0"
     }
 
     // The release key stays outside the project: ~/.config/vostighard/signing.properties with
