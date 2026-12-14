@@ -5,3 +5,4 @@ __pycache__/
 *.db
 CLAUDE.local.md
 dist/
+mpv/

@@ -29,7 +29,7 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 - `assets/`: app icon
 - `tests/`: pytest (`python -m pytest`), uses a temporary database. GitHub Actions (.github/workflows/tests.yml) runs them on Ubuntu 24.04 and Windows (libmpv-2.dll from shinchiro/mpv-winbuild-cmake)
 - Dependencias: `requirements.txt` usa PySide6-Essentials (no el PySide6 completo, que pesa 3 veces más). Probado con Python 3.11 y 3.14.
-- `main.py`: entry point. `import_library.py [folder]`: syncs the database. Version in `core/__init__.py`.
+- `main.py`: entry point. On Windows player/__init__.py adds the project's `mpv/` folder (git-ignored) to PATH so python-mpv finds libmpv-2.dll. `import_library.py [folder]`: syncs the database. Version in `core/__init__.py`.
 - Data: database in `~/.local/share/vostighard/vostighard.db` (`database_path()` moves the old one from the project folder once), backups next to it, settings in QSettings, thumbnails in `~/.cache/vostighard`. Nothing is written next to the code (the .deb installs it read-only in /usr/share/vostighard).
 - Package: `python -m tools.build_deb` -> `dist/vostighard_<version>_all.deb`, depends on Ubuntu's python3-pyside6.* (core, gui, widgets, network), python3-mpv, python3-mutagen, python3-dbus-next, libmpv2 and Qt image plugins (tested with those exact versions).
 

@@ -271,6 +271,23 @@ tools/    herramientas de línea de comandos
 tests/    pruebas (pytest)
 ```
 
+### En Windows (en preparación)
+
+La versión de Windows todavía no tiene instalador. Para probarla desde el código:
+
+1. Instalá [Python 3.14](https://www.python.org/downloads/) (tildando *Add python.exe to PATH*) y [Git for Windows](https://git-scm.com/download/win).
+2. En PowerShell:
+
+   ```powershell
+   git clone https://github.com/FacundoIFleitas/Vostighard.git
+   cd Vostighard
+   py -3.14 -m venv .venv
+   .venv\Scripts\python -m pip install -r requirements.txt
+   ```
+
+3. Bajá el archivo `mpv-dev-x86_64-<fecha>-git-….7z` de [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases) y copiá `libmpv-2.dll` a una carpeta `mpv` dentro de `Vostighard`.
+4. Abrí la app con `.venv\Scripts\python main.py`.
+
 ## Licencia
 
 MIT: podés usar, copiar, modificar y distribuir Vostighard libremente, manteniendo el aviso de copyright. Ver [LICENSE](LICENSE).
