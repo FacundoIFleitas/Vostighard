@@ -1,38 +1,69 @@
-"""Commands from the phone (through the server and D-Bus), run on the GUI thread as if the
-user had clicked: the window, the queue panel and the saved settings stay in step."""
-import asyncio
-import concurrent.futures
-
-from PySide6.QtCore import QObject, Signal
+"""Commands from the phone (through the server and the local channel, player/remote.py), run on
+the GUI thread as if the user had clicked: the window, the queue panel and the saved settings
+stay in step."""
+from PySide6.QtCore import QObject, QTimer
+from PySide6.QtNetwork import QLocalServer
 
 from core import collection as col
 from core.modes import MODES
 from core.sources import tracks_by_ids, tracks_of
-from player import system_volume
+from player import remote, system_volume
 
-TIMEOUT = 10
+CONNECTION_SECONDS = 30
+
+
+class RemoteServer(QObject):
+    """Listens on the local channel; each request runs through handle(name, args) on the GUI thread."""
+
+    def __init__(self, handle, where=None, parent=None):
+        super().__init__(parent)
+        self.handle = handle
+        self.where = where or remote.address()
+        self.server = QLocalServer(self)
+        self.server.setSocketOptions(QLocalServer.UserAccessOption)
+        self.server.newConnection.connect(self._accept)
+        self.listening = self._listen()
+
+    def _listen(self):
+        if self.server.listen(self.where):
+            return True
+        try:
+            remote.call("state", where=self.where, timeout=1)
+            print("Control remoto desactivado: Vostighard ya está abierto")
+            return False
+        except (remote.Closed, remote.Refused, TimeoutError):
+            pass
+        QLocalServer.removeServer(self.where)   # left behind by an app that did not close well
+        if self.server.listen(self.where):
+            return True
+        print("Control remoto desactivado:", self.server.errorString())
+        return False
+
+    def _accept(self):
+        while (connection := self.server.nextPendingConnection()) is not None:
+            buffer = bytearray()
+            connection.readyRead.connect(lambda c=connection, b=buffer: self._read(c, b))
+            connection.disconnected.connect(connection.deleteLater)
+            QTimer.singleShot(CONNECTION_SECONDS * 1000, connection, connection.abort)
+
+    def _read(self, connection, buffer):
+        if b"\n" in buffer:
+            return   # already answered; the client closes
+        buffer += bytes(connection.readAll().data())
+        if b"\n" in buffer:
+            connection.write(remote.answer(self.handle, bytes(buffer.split(b"\n", 1)[0])))
+            connection.flush()
+        elif len(buffer) > remote.MAX_LINE:
+            connection.abort()
+
+    def close(self):
+        self.server.close()
 
 
 class RemoteControl(QObject):
-    _job = Signal(object)
-
     def __init__(self, window):
         super().__init__()
         self.w = window
-        self._job.connect(self._run)
-
-    async def call(self, name, args):
-        """From D-Bus's thread: run the command on the GUI thread and wait for its reply."""
-        done = concurrent.futures.Future()
-        self._job.emit((name, args, done))
-        return await asyncio.wait_for(asyncio.wrap_future(done), TIMEOUT)
-
-    def _run(self, job):
-        name, args, done = job
-        try:
-            done.set_result(self.handle(name, args))
-        except Exception as e:
-            done.set_exception(e)
 
     def handle(self, name, args):
         command = getattr(self, f"cmd_{name}", None)

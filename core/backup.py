@@ -11,8 +11,9 @@ from pathlib import Path
 
 from core import collection as col
 from core import folders as fo
+from core.paths import data_dir
 
-BACKUP_DIR = Path.home() / ".local" / "share" / "vostighard" / "backups"
+BACKUP_DIR = data_dir() / "backups"
 KEEP = 10
 
 

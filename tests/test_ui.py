@@ -2,6 +2,7 @@
 import math
 import os
 import struct
+import sys
 import time
 import wave
 
@@ -942,6 +943,7 @@ def test_pairing_code_is_what_the_app_reads():
     assert json.loads(devices.pairing_code("https://pc.x.ts.net", "abc")) == {"url": "https://pc.x.ts.net", "token": "abc"}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="os.kill ends the process on Windows")
 def test_a_termination_signal_closes_like_the_window_does(window, qapp):
     import signal
     from ui.window import close_on_signals

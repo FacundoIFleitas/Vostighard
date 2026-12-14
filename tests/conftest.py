@@ -1,4 +1,6 @@
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -6,6 +8,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.database import connect  # noqa: E402
+
+# The window listens for the phone server's commands: never on the user's real channel.
+if sys.platform == "win32":
+    os.environ["VOSTIGHARD_REMOTE"] = rf"\\.\pipe\vostighard-test-{os.getpid()}"
+else:
+    os.environ["VOSTIGHARD_REMOTE"] = str(Path(tempfile.mkdtemp(prefix="vostighard-test-")) / "remote")
 
 
 @pytest.fixture

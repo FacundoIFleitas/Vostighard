@@ -7,8 +7,9 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
 from PySide6.QtGui import QImage
 
 from core.covers import album_cover, artist_image
+from core.paths import cache_dir
 
-CACHE_DIR = Path.home() / ".cache" / "vostighard" / "server-covers"
+CACHE_DIR = cache_dir() / "server-covers"
 SIZES = (160, 320, 640)
 
 

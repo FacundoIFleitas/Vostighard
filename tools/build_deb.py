@@ -16,7 +16,7 @@ DIST = PROJECT / "dist"
 CODE = ["core", "player", "ui", "server", "tools", "assets", "main.py", "import_library.py", "LICENSE", "README.md"]
 DEPENDS = [
     "python3 (>= 3.11)", "libmpv2", "python3-mpv", "python3-mutagen", "python3-dbus-next",
-    "python3-pyside6.qtcore", "python3-pyside6.qtgui", "python3-pyside6.qtwidgets",
+    "python3-pyside6.qtcore", "python3-pyside6.qtgui", "python3-pyside6.qtwidgets", "python3-pyside6.qtnetwork",
     "qt6-svg-plugins", "qt6-image-formats-plugins",
 ]
 RECOMMENDS = ["python3-fastapi", "python3-uvicorn", "python3-qrcode"]   # only for the phone server

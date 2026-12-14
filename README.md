@@ -169,7 +169,7 @@ El botón del monitor (arriba, en la Biblioteca, las Colecciones y la pantalla d
 - **Si Vostighard está cerrado en la PC**, el celular lo abre (hace falta tener la sesión iniciada en la PC; con la pantalla bloqueada también funciona).
 - **Pasar la música de un lado al otro**: en esa misma ventana, "Pasar lo que suena a la PC" o "a este celular" se lleva lo que está sonando (los mismos temas, el modo, la cola, el tema y el segundo) y lo pausa donde estaba.
 
-La conexión entre el servidor y la app de la PC es por D-Bus, privada de tu usuario en esa computadora: no abre nada nuevo en la red.
+La conexión entre el servidor y la app de la PC es un canal local, privado de tu usuario en esa computadora: no abre nada nuevo en la red.
 
 ### Publicar la app
 

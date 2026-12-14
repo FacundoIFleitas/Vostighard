@@ -1,8 +1,6 @@
-"""The desktop's remote control (what the phone server drives), with no sound and a private D-Bus."""
-import asyncio
-import json
-import os
-import subprocess
+"""The desktop's remote control (what the phone server drives), with no sound and a private channel."""
+import socket
+import sys
 import threading
 
 import pytest
@@ -72,54 +70,45 @@ def test_bad_commands_say_why(window):
             window.remote.handle(name, args)
 
 
-@pytest.fixture
-def private_bus():
-    daemon = subprocess.Popen(["dbus-daemon", "--session", "--print-address=1", "--nofork"],
-                              stdout=subprocess.PIPE, text=True)
-    address = daemon.stdout.readline().strip()
-    old = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
-    os.environ["DBUS_SESSION_BUS_ADDRESS"] = address
-    yield address
-    daemon.terminate()
-    daemon.wait()
-    if old is None:
-        os.environ.pop("DBUS_SESSION_BUS_ADDRESS")
-    else:
-        os.environ["DBUS_SESSION_BUS_ADDRESS"] = old
-
-
-def test_commands_arrive_over_dbus(window, private_bus):
-    pytest.importorskip("dbus_next")
-    from dbus_next.aio import MessageBus
-    from dbus_next.errors import DBusError
-    from player import remote
-    from player.mpris import Mpris
-
-    mpris = Mpris(window.remote.call)
+def test_commands_arrive_over_the_local_channel(window):
+    from server.desktop import Desktop, DesktopError
+    assert window.remote_server.listening
+    link = Desktop()
     replies = []
 
-    async def client():
-        bus = await MessageBus(bus_address=private_bus).connect()
-        for _ in range(100):
-            try:
-                proxy = bus.get_proxy_object(remote.BUS_NAME, remote.OBJECT_PATH,
-                                             await bus.introspect(remote.BUS_NAME, remote.OBJECT_PATH))
-                break
-            except DBusError:
-                await asyncio.sleep(0.05)
-        iface = proxy.get_interface(remote.INTERFACE)
-        replies.append(json.loads(await iface.call_call("play", json.dumps({"kind": "collection", "id": window.cid}))))
+    def client():
+        replies.append(link.call("play", {"kind": "collection", "id": window.cid}))
         try:
-            await iface.call_call("mode", json.dumps({"mode": "loud"}))
-        except DBusError as e:
-            replies.append(e.text)
+            link.call("mode", {"mode": "loud"})
+        except DesktopError as e:
+            replies.append(str(e))
 
-    thread = threading.Thread(target=lambda: asyncio.run(client()))
+    thread = threading.Thread(target=client)
     thread.start()
     assert wait_for(lambda: not thread.is_alive(), timeout=10)
-    assert mpris.error is None
     assert replies[0]["collection_id"] == window.cid and replies[0]["track_id"] is not None
     assert replies[1] == "Modo desconocido"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix socket file")
+def test_a_socket_left_behind_is_replaced(window, tmp_path):
+    from ui.remote_control import RemoteServer
+    stale = tmp_path / "remote"
+    with socket.socket(socket.AF_UNIX) as s:
+        s.bind(str(stale))   # bound but never listening, like after a crash
+    server = RemoteServer(lambda name, args: {"ok": name}, where=str(stale), parent=window)
+    assert server.listening
+    server.close()
+
+
+def test_the_channel_answers_errors_as_text():
+    from player import remote
+    assert remote.answer(lambda n, a: {"n": n}, b'{"name": "x"}') == b'{"reply": {"n": "x"}}\n'
+    assert b"Orden mal armada" in remote.answer(lambda n, a: {}, b"not json")
+
+    def refuse(name, args):
+        raise ValueError("Modo desconocido")
+    assert b'"error": "Modo desconocido"' in remote.answer(refuse, b'{"name": "mode", "args": {}}')
 
 
 def test_a_pool_from_a_collection_keeps_counting_for_it(window):

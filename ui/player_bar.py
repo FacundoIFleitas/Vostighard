@@ -8,7 +8,7 @@ from player import equalizer
 from player.engine import Engine
 from ui.equalizer_dialog import EqualizerDialog
 from ui.icons import icon
-from ui.remote_control import RemoteControl
+from ui.remote_control import RemoteControl, RemoteServer
 from ui.style import BACKGROUND, LINK, MUTED, TEXT, format_duration
 from ui.widgets import SeekSlider
 
@@ -315,7 +315,8 @@ class PlayerBarMixin:
         QShortcut(QKeySequence(Qt.Key_Space), self, activated=lambda: self.engine.toggle_pause())
 
         self.remote = RemoteControl(self)
-        self.mpris = Mpris(self.remote.call) if Mpris is not None else None
+        self.remote_server = RemoteServer(self.remote.handle, parent=self)
+        self.mpris = Mpris() if Mpris is not None else None
         if self.mpris is None:
             print("Teclas de medios desactivadas: falta 'pip install dbus-next'")
             return

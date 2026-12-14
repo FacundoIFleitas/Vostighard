@@ -6,9 +6,10 @@ from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 
 from core.covers import album_cover, artist_image
+from core.paths import cache_dir
 from ui.style import COVER_SIZE, PANEL
 
-COVER_CACHE = Path.home() / ".cache" / "vostighard" / "covers"
+COVER_CACHE = cache_dir() / "covers"
 
 
 class _Signals(QObject):

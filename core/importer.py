@@ -124,7 +124,7 @@ _KIND = {"tracks": "track", "albums": "album", "artists": "artist"}
 
 
 def _delete_missing(con, root, seen, prune_outside, old_ids):
-    prefix = str(root).rstrip("/") + "/"
+    prefix = os.path.join(str(Path(root)), "")
     missing = {row["id"] for row in con.execute("SELECT id, path FROM tracks")
                if (prune_outside or row["path"].startswith(prefix)) and row["path"] not in seen}
     moved = _carry_over(con, "tracks", missing, old_ids)

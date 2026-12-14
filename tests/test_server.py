@@ -1,3 +1,4 @@
+import sys
 import pytest
 from fastapi.testclient import TestClient
 from PySide6.QtGui import QColor, QImage
@@ -313,47 +314,45 @@ def test_remote_needs_a_paired_device(remote):
     assert fake.calls == []
 
 
-def test_desktop_link_over_a_private_dbus(tmp_path):
-    import asyncio
-    import json
-    import subprocess
+@pytest.mark.skipif(sys.platform == "win32", reason="a Unix socket stands in for the desktop")
+def test_desktop_link_over_the_local_channel(tmp_path):
+    import socket
     import threading
-    pytest.importorskip("dbus_next")
-    from dbus_next.aio import MessageBus
     from player import remote as rem
     from server.desktop import Desktop, DesktopClosed, DesktopError
 
-    daemon = subprocess.Popen(["dbus-daemon", "--session", "--print-address=1", "--nofork"],
-                              stdout=subprocess.PIPE, text=True)
-    address = daemon.stdout.readline().strip()
+    where = str(tmp_path / "remote")
+    link = Desktop(where=where)
+    with pytest.raises(DesktopClosed):
+        link.call("state")
+
+    def handler(name, args):
+        if name == "mode":
+            raise ValueError("Modo desconocido")
+        return {"echo": name, "args": args}
+
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(where)
+    listener.listen()
+
+    def serve():
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            with conn:
+                conn.sendall(rem.answer(handler, rem._read_line(conn.recv)))
+                conn.recv(1)
+
+    threading.Thread(target=serve, daemon=True).start()
     try:
-        link = Desktop(bus_address=address)
-        with pytest.raises(DesktopClosed):
-            link.call("state")
-
-        async def handler(name, args):
-            if name == "mode":
-                raise ValueError("Modo desconocido")
-            return {"echo": name, "args": args}
-
-        ready = threading.Event()
-
-        async def serve():
-            bus = await MessageBus(bus_address=address).connect()
-            bus.export(rem.OBJECT_PATH, rem.RemoteInterface(handler))
-            await bus.request_name(rem.BUS_NAME)
-            ready.set()
-            await asyncio.sleep(10)
-
-        threading.Thread(target=lambda: asyncio.run(serve()), daemon=True).start()
-        assert ready.wait(5)
         assert link.call("seek", {"seconds": 3}) == {"echo": "seek", "args": {"seconds": 3}}
         with pytest.raises(DesktopError, match="Modo desconocido"):
             link.call("mode", {"mode": "x"})
         assert link.is_open()
     finally:
-        daemon.terminate()
-        daemon.wait()
+        listener.close()
 
 
 def test_handoff_between_phone_and_pc(remote):

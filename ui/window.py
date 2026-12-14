@@ -1813,6 +1813,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self._show_paused(True)
 
     def closeEvent(self, event):
+        self.remote_server.close()
         for worker in (self.sync, self.analyzer):
             if worker is not None:
                 worker.requestInterruption()
@@ -1835,7 +1836,9 @@ def close_on_signals(app, window):
     signal.set_wakeup_fd(writer.fileno())
     notifier = QSocketNotifier(reader.fileno(), QSocketNotifier.Read, app)
     notifier.activated.connect(lambda: reader.recv(64))
-    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None), signal.SIGINT):   # no SIGHUP on Windows
+        if sig is None:
+            continue
         signal.signal(sig, lambda *_: window.close())
     app._signal_wakeup = (reader, writer, notifier)
 

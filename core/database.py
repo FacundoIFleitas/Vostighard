@@ -2,7 +2,9 @@ import shutil
 import sqlite3
 from pathlib import Path
 
-DATA_DIR = Path.home() / ".local" / "share" / "vostighard"
+from core.paths import data_dir
+
+DATA_DIR = data_dir()
 DB_PATH = DATA_DIR / "vostighard.db"
 LEGACY_DB_PATH = Path(__file__).resolve().parent.parent / "vostighard.db"   # before 0.2: next to the code
 
