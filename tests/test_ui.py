@@ -675,6 +675,47 @@ def drop_on_grid_item(grid, sources, target):
     return lit
 
 
+def test_dragging_near_an_edge_scrolls_the_grid_to_reach_a_far_target(qapp):
+    from PySide6.QtCore import QSize
+    from PySide6.QtWidgets import QListWidgetItem
+    from ui.widgets import DragGrid
+    grid = DragGrid("artist", QSize(60, 60), QSize(90, 90))
+    for i in range(300):
+        grid.addItem(QListWidgetItem(f"Artista {i:03}"))
+    grid.accept_drops_on_items(lambda target, sources: True)
+    grid.resize(400, 300)
+    grid.show()
+    wait(0.05)
+    bar = grid.verticalScrollBar()
+    bar.setValue(bar.maximum())
+    last = grid.item(299)
+    last.setSelected(True)
+    mime = grid.mimeData([last])
+
+    class Move(QDragMoveEvent):
+        def source(self):
+            return grid
+
+    def move_to(y):
+        grid.dragMoveEvent(Move(QPointF(150, y).toPoint(), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier))
+
+    move_to(150)   # the middle: nothing scrolls
+    wait(0.1)
+    assert bar.value() == bar.maximum()
+    move_to(2)     # right at the top edge, and the mouse stays still
+    assert wait_for(lambda: bar.value() == 0, timeout=10)
+    assert wait_for(lambda: not grid.edge_timer.isActive())   # stops by itself at the end
+    assert grid.glow_item is grid.itemAt(QPointF(150, 2).toPoint())   # what is under the mouse now lights up
+
+    bar.setValue(bar.maximum() // 2)
+    move_to(2)
+    wait(0.1)
+    grid.dragLeaveEvent(None)
+    stopped = bar.value()
+    wait(0.1)
+    assert bar.value() == stopped and grid.glow_item is None
+
+
 def test_drop_artist_on_artist_makes_a_folder(window, monkeypatch):
     monkeypatch.setattr(ui.window, "ASK_DELAY_MS", 1)
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("Rock nacional", True)))

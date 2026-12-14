@@ -18,6 +18,9 @@ NEW_COLLECTION = "new"
 KIND_NAMES = {"artist": ("Artista", "artistas"), "album": ("Álbum", "álbumes"), "track": ("Tema", "temas")}
 CARD_W, CARD_H, CARD_COVER, CARD_OFFSET = 250, 60, 44, 14
 FOLDER_ROLE = Qt.UserRole + 3   # grid items that are artist folders
+EDGE_PX = 70          # dragging this close to the top or bottom scrolls the grid
+EDGE_MAX_STEP = 22    # pixels per tick at the very edge
+EDGE_TICK_MS = 16
 
 
 def encode_items(refs):
@@ -306,6 +309,11 @@ class DragGrid(DragPreview, QListWidget):
         self.glow = 0.0
         self.animation = QVariantAnimation(self)
         self.animation.valueChanged.connect(self._set_glow)
+        self.edge_step = 0
+        self.drag_pos = None
+        self.edge_timer = QTimer(self)
+        self.edge_timer.setInterval(EDGE_TICK_MS)
+        self.edge_timer.timeout.connect(self._edge_scroll)
         self.setViewMode(QListWidget.IconMode)
         self.setIconSize(icon_size)
         self.setGridSize(grid_size)
@@ -336,7 +344,10 @@ class DragGrid(DragPreview, QListWidget):
     def _drop_target(self, e):
         if self.accepts is None or e.source() is not self:
             return None
-        it = self.itemAt(e.position().toPoint())
+        return self._target_at(e.position().toPoint())
+
+    def _target_at(self, pos):
+        it = self.itemAt(pos)
         sources = self.selectedItems()
         if it is None or it in sources or not self.accepts(it, sources):
             return None
@@ -377,7 +388,44 @@ class DragGrid(DragPreview, QListWidget):
         else:
             e.ignore()
 
+    def _follow_edges(self, pos):
+        """Near the top or bottom edge the grid keeps scrolling, faster the closer to it,
+        so a folder far up can be reached while dragging (Qt's own auto-scroll needs its
+        dragMoveEvent, which this grid replaces)."""
+        self.drag_pos = pos
+        height = self.viewport().height()
+        margin = min(EDGE_PX, height // 4)
+        if pos.y() < margin:
+            depth = (margin - pos.y()) / margin
+            self.edge_step = -max(1, round(EDGE_MAX_STEP * depth * depth))
+        elif pos.y() > height - margin:
+            depth = (pos.y() - (height - margin)) / margin
+            self.edge_step = max(1, round(EDGE_MAX_STEP * depth * depth))
+        else:
+            self.edge_step = 0
+        if self.edge_step and not self.edge_timer.isActive():
+            self.edge_timer.start()
+        elif not self.edge_step:
+            self.edge_timer.stop()
+
+    def _stop_edges(self):
+        self.edge_timer.stop()
+        self.edge_step = 0
+        self.drag_pos = None
+
+    def _edge_scroll(self):
+        bar = self.verticalScrollBar()
+        before = bar.value()
+        bar.setValue(before + self.edge_step)
+        if bar.value() == before:
+            self.edge_timer.stop()
+            return
+        if self.drag_pos is not None and self.accepts is not None:
+            self._glow_on(self._target_at(self.drag_pos))
+
     def dragMoveEvent(self, e):
+        if e.source() is self:
+            self._follow_edges(e.position().toPoint())
         it = self._drop_target(e)
         self._glow_on(it)
         if it is not None:
@@ -386,9 +434,11 @@ class DragGrid(DragPreview, QListWidget):
             e.ignore()
 
     def dragLeaveEvent(self, e):
+        self._stop_edges()
         self._glow_on(None)
 
     def dropEvent(self, e):
+        self._stop_edges()
         it = self._drop_target(e)
         self._glow_on(None)
         if it is None:
