@@ -25,14 +25,12 @@ class RemoteServer(QObject):
         self.listening = self._listen()
 
     def _listen(self):
-        if self.server.listen(self.where):
-            return True
-        try:
-            remote.call("state", where=self.where, timeout=1)
+        # Qt would take the name over from a running app (and delete it on closing): ask first.
+        if remote.alive(self.where):
             print("Control remoto desactivado: Vostighard ya está abierto")
             return False
-        except (remote.Closed, remote.Refused, TimeoutError):
-            pass
+        if self.server.listen(self.where):
+            return True
         QLocalServer.removeServer(self.where)   # left behind by an app that did not close well
         if self.server.listen(self.where):
             return True
@@ -57,7 +55,8 @@ class RemoteServer(QObject):
             connection.abort()
 
     def close(self):
-        self.server.close()
+        if self.listening:
+            self.server.close()
 
 
 class RemoteControl(QObject):

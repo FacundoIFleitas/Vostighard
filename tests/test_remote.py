@@ -101,6 +101,19 @@ def test_a_socket_left_behind_is_replaced(window, tmp_path):
     server.close()
 
 
+def test_a_second_app_leaves_the_channel_to_the_first(window):
+    from server.desktop import Desktop
+    from ui.remote_control import RemoteServer
+    other = RemoteServer(lambda name, args: {}, parent=window)
+    assert not other.listening
+    other.close()
+    replies = []
+    thread = threading.Thread(target=lambda: replies.append(Desktop().call("state")))
+    thread.start()
+    assert wait_for(lambda: not thread.is_alive(), timeout=10)
+    assert replies and "track_id" in replies[0]
+
+
 def test_the_channel_answers_errors_as_text():
     from player import remote
     assert remote.answer(lambda n, a: {"n": n}, b'{"name": "x"}') == b'{"reply": {"n": "x"}}\n'

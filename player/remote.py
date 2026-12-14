@@ -42,6 +42,25 @@ def address():
     return str(Path(tempfile.gettempdir()) / f"vostighard-remote-{os.getuid()}")
 
 
+def alive(where=None):
+    """Whether an app is already listening, without waiting for it to answer (it may be busy starting)."""
+    where = where or address()
+    try:
+        if WINDOWS:
+            open(where, "r+b", buffering=0).close()
+        else:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(1)
+                s.connect(where)
+        return True
+    except FileNotFoundError:
+        return False
+    except ConnectionRefusedError:
+        return False   # a socket file left by a crash
+    except OSError:
+        return WINDOWS   # a pipe with every instance busy is still someone's
+
+
 def request(name, args):
     return (json.dumps({"name": name, "args": args}) + "\n").encode()
 
