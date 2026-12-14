@@ -39,3 +39,13 @@ def library(tmp_path):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(b"")
     return root
+
+
+def pytest_runtest_logreport(report):
+    """On GitHub, each failure also becomes an annotation, readable without the full log."""
+    if not (report.failed and os.environ.get("GITHUB_ACTIONS")):
+        return
+    lines = str(report.longrepr).splitlines()[-25:]
+    text = "\n".join(lines).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    sys.__stdout__.write(f"::error title={report.nodeid}::{text}\n")
+    sys.__stdout__.flush()
