@@ -5,6 +5,8 @@ import secrets
 import subprocess
 import time
 
+from server import publish
+
 
 def _hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
@@ -52,7 +54,7 @@ def revoke(con, device_id):
 def tailscale_url():
     """https://<this PC>.<tailnet>.ts.net, or None if Tailscale is not available."""
     try:
-        out = subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, timeout=10)
+        out = subprocess.run([publish.tailscale(), "status", "--json"], capture_output=True, text=True, timeout=10)
         name = json.loads(out.stdout)["Self"]["DNSName"].rstrip(".")
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
         return None

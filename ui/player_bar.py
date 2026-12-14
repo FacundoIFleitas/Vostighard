@@ -1,3 +1,5 @@
+import sys
+
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
@@ -206,7 +208,8 @@ class PlayerBarMixin:
         t = self.engine.current
         if t is None or t["id"] != track_id:
             return
-        text, warning = describe(*file_format(t["path"]), device_formats())
+        devices = self.engine.output_formats() if sys.platform == "win32" else device_formats()
+        text, warning = describe(*file_format(t["path"]), devices)
         gain = self.engine.current_gain()
         if gain:
             text += f" · {gain:+.1f} dB".replace(".", ",")
@@ -226,6 +229,7 @@ class PlayerBarMixin:
         self.volume.setEnabled(not on)
         self.volume_text.setText(str(value))
         self.engine.set_volume(value)
+        self.engine.set_exclusive(on)
         self._apply_equalizer()
         self._apply_normalization()
         if self.eq_dialog is not None:

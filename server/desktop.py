@@ -69,8 +69,11 @@ class Desktop:
 def _launch():
     quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if sys.platform == "win32":
-        windowed = Path(sys.executable).with_name("pythonw.exe")
-        command = [str(windowed if windowed.exists() else sys.executable), str(MAIN)]
+        if getattr(sys, "frozen", False):   # the installed program: the same exe opens the app
+            command = [sys.executable]
+        else:
+            windowed = Path(sys.executable).with_name("pythonw.exe")
+            command = [str(windowed if windowed.exists() else sys.executable), str(MAIN)]
         return subprocess.Popen(command, creationflags=subprocess.DETACHED_PROCESS |
                                 subprocess.CREATE_NEW_PROCESS_GROUP, **quiet)
     command = ["systemd-run", "--user", "--scope", "--quiet", "--", sys.executable, str(MAIN)]

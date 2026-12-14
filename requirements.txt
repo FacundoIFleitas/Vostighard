@@ -1,8 +1,10 @@
-# Además hace falta la biblioteca de mpv del sistema: sudo apt install libmpv2
+# Además hace falta la biblioteca de mpv: en Ubuntu sudo apt install libmpv2;
+# en Windows libmpv-2.dll en la carpeta mpv del proyecto (ver README)
 PySide6-Essentials>=6.10
 python-mpv>=1.0.8
 mutagen>=1.47
 dbus-next>=0.2.3
+pycaw>=20240316; sys_platform == "win32"   # volumen del sistema en Windows
 
 # Servidor para el celular (python -m server)
 fastapi>=0.118

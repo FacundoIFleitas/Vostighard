@@ -28,7 +28,18 @@ def when(timestamp):
     return datetime.fromtimestamp(timestamp).strftime("%d/%m/%Y %H:%M") if timestamp else "nunca"
 
 
+def log_to_file():
+    """Without a console (pythonw on Windows) there is nowhere to write: keep a log instead."""
+    if sys.stderr is None or sys.stdout is None:
+        from core.paths import data_dir
+        data_dir().mkdir(parents=True, exist_ok=True)
+        log = open(data_dir() / "server.log", "a", buffering=1, encoding="utf-8")
+        sys.stdout = sys.stdout or log
+        sys.stderr = sys.stderr or log
+
+
 def main():
+    log_to_file()
     parser = argparse.ArgumentParser(prog="python -m server", description="Servidor de Vostighard para el celular")
     parser.add_argument("--port", type=int, default=PORT)
     sub = parser.add_subparsers(dest="command")

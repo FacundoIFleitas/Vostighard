@@ -1,0 +1,47 @@
+name: Programa de Windows
+
+on:
+  push:
+    branches: [master, "windows-*"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: libmpv
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest
+          $asset = $release.assets | Where-Object { $_.name -like "mpv-dev-x86_64-2*" } | Select-Object -First 1
+          Invoke-WebRequest $asset.browser_download_url -OutFile "$env:RUNNER_TEMP\mpv-dev.7z"
+          7z e "$env:RUNNER_TEMP\mpv-dev.7z" libmpv-2.dll -ompv
+
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: python -m tools.build_windows
+
+      - name: El programa arranca
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $out = "$env:RUNNER_TEMP\check.txt"
+          $p = Start-Process dist\Vostighard\Vostighard.exe -ArgumentList "check", $out -Wait -PassThru
+          Get-Content $out
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vostighard-windows
+          path: dist/Vostighard

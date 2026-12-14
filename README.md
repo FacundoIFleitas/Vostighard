@@ -195,6 +195,7 @@ Guardá una copia de la clave y de la contraseña en otro lado: una actualizaci�
 - **Gapless**: los discos en vivo o conceptuales suenan sin cortes entre temas.
 - Vostighard **no remuestrea**: cada tema sale con su frecuencia original (44,1 kHz, 48 kHz...).
 - **Bit-perfect** (botón en la barra): deja fijo el volumen de la app en 100, para que la señal llegue sin modificar a la placa. El volumen se maneja desde el sistema o los auriculares.
+  En Windows además usa el **modo exclusivo** de la placa: Windows no mezcla ni remuestrea, pero mientras suena Vostighard las otras aplicaciones no se escuchan.
 - **Suavizar al pausar y reanudar** (Configuración, activado de entrada): al pausar el volumen baja en 0,3 segundos, y al reanudar sube en medio segundo, así el sonido no entra de golpe. También con Bit-perfect: solo cambia ese momento; en cuanto termina la subida, la señal vuelve a llegar intacta. No afecta el paso de un tema a otro (el gapless sigue igual).
 - **Indicador de formato** (debajo del título): muestra el formato del archivo y, si el sistema lo está convirtiendo a otra frecuencia antes de la placa, lo avisa.
 - **Ecualizador** (botón **EQ**): 10 bandas con ajustes predefinidos. Viene apagado: ecualizar modifica la señal, así que Bit-perfect lo pone en pausa. Para no saturar, baja el volumen general tanto como la banda más subida.
@@ -287,6 +288,9 @@ La versión de Windows todavía no tiene instalador. Para probarla desde el cód
 
 3. Bajá el archivo `mpv-dev-x86_64-<fecha>-git-….7z` de [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases) y copiá `libmpv-2.dll` a una carpeta `mpv` dentro de `Vostighard`.
 4. Abrí la app con `.venv\Scripts\python main.py`.
+5. Para que el servidor del celular arranque solo al iniciar sesión: `.venv\Scripts\python -m tools.install_server` (con Tailscale para Windows instalado y conectado).
+
+GitHub arma el programa de Windows en cada cambio de `master`: en la pestaña **Actions**, **Programa de Windows**, el archivo `vostighard-windows` trae la carpeta con `Vostighard.exe` (todavía sin instalador ni firma, así que Windows avisa que es de un editor desconocido).
 
 ## Licencia
 

@@ -1,4 +1,5 @@
 import locale
+import sys
 
 import mpv
 from PySide6.QtCore import QElapsedTimer, QObject, QTimer, Signal
@@ -228,6 +229,28 @@ class Engine(QObject):
     def seek(self, seconds):
         if self.current is not None:
             self.player.seek(seconds, reference="absolute")
+
+    def set_exclusive(self, on):
+        """Windows: WASAPI exclusive mode, so the system mixer neither resamples nor mixes
+        (Linux goes through PipeWire, which is set up apart). Reopens the device."""
+        if sys.platform != "win32":
+            return
+        self.player["audio-exclusive"] = "yes" if on else "no"
+        try:
+            self.player.command("ao-reload")
+        except Exception:
+            pass   # nothing playing yet
+
+    def output_formats(self):
+        """[(rate, format)] mpv is sending to the device right now (on Windows, the only
+        trustworthy source: in shared mode it is the system mixer's format)."""
+        try:
+            params = self.player.audio_out_params
+        except Exception:
+            return []
+        if not params or not params.get("samplerate"):
+            return []
+        return [(int(params["samplerate"]), params.get("format", ""))]
 
     def set_volume(self, volume):
         self._volume = volume
