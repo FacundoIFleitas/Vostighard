@@ -104,6 +104,7 @@ def test_a_socket_left_behind_is_replaced(window, tmp_path):
 def test_a_second_app_leaves_the_channel_to_the_first(window):
     from server.desktop import Desktop
     from ui.remote_control import RemoteServer
+    assert window.remote_server.listening
     other = RemoteServer(lambda name, args: {}, parent=window)
     assert not other.listening
     other.close()

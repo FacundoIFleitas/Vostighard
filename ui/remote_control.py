@@ -22,6 +22,7 @@ class RemoteServer(QObject):
         self.server = QLocalServer(self)
         self.server.setSocketOptions(QLocalServer.UserAccessOption)
         self.server.newConnection.connect(self._accept)
+        self.connections = set()
         self.listening = self._listen()
 
     def _listen(self):
@@ -40,8 +41,9 @@ class RemoteServer(QObject):
     def _accept(self):
         while (connection := self.server.nextPendingConnection()) is not None:
             buffer = bytearray()
+            self.connections.add(connection)
             connection.readyRead.connect(lambda c=connection, b=buffer: self._read(c, b))
-            connection.disconnected.connect(connection.deleteLater)
+            connection.disconnected.connect(lambda c=connection: self._forget(c))
             QTimer.singleShot(CONNECTION_SECONDS * 1000, connection, connection.abort)
 
     def _read(self, connection, buffer):
@@ -54,9 +56,18 @@ class RemoteServer(QObject):
         elif len(buffer) > remote.MAX_LINE:
             connection.abort()
 
+    def _forget(self, connection):
+        self.connections.discard(connection)
+        connection.deleteLater()
+
     def close(self):
+        """Also ends open connections at once: on Windows each one keeps the pipe's name alive."""
+        for connection in list(self.connections):
+            connection.abort()
+        self.connections.clear()
         if self.listening:
             self.server.close()
+            self.listening = False
 
 
 class RemoteControl(QObject):

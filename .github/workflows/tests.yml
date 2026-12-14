@@ -32,9 +32,12 @@ jobs:
       - name: libmpv (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $release = Invoke-RestMethod https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest
-          $asset = $release.assets | Where-Object { $_.name -like "mpv-dev-x86_64-2*" } | Select-Object -First 1
+          $headers = @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $releases = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases?per_page=5"
+          $asset = $releases.assets | Where-Object { $_.name -like "mpv-dev-x86_64-2*" } | Select-Object -First 1
           Invoke-WebRequest $asset.browser_download_url -OutFile mpv-dev.7z
           7z x mpv-dev.7z -o"$env:RUNNER_TEMP\mpv"
           "$env:RUNNER_TEMP\mpv" | Out-File -FilePath $env:GITHUB_PATH -Append
