@@ -1,4 +1,5 @@
 import os
+import time
 import re
 from pathlib import Path
 
@@ -70,9 +71,9 @@ def import_library(con, root, progress=None, prune_outside=False):
 
         year, title = split_year(a["album"])
         con.execute(
-            "INSERT INTO albums (artist_id, title, year, path) VALUES (?, ?, ?, ?) "
+            "INSERT INTO albums (artist_id, title, year, path, added) VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT(path) DO UPDATE SET title = excluded.title, year = excluded.year",
-            (artist_id, title, year, a["path"]),
+            (artist_id, title, year, a["path"], time.time()),
         )
         album_id = con.execute(
             "SELECT id FROM albums WHERE path = ?", (a["path"],)
@@ -169,6 +170,8 @@ def _carry_over(con, table, gone, old_ids):
         for references in ("collection_items", "collection_exclusions"):
             con.execute(f"UPDATE OR IGNORE {references} SET item_id = ? WHERE kind = ? AND item_id = ?",
                         (new, kind, old))
+        if kind == "album":   # a moved album is not a new one
+            con.execute("UPDATE albums SET added = (SELECT added FROM albums WHERE id = ?) WHERE id = ?", (old, new))
         if kind == "artist":
             con.execute("UPDATE OR IGNORE artist_folder_members SET artist_id = ? WHERE artist_id = ?", (new, old))
         if kind == "track":

@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS albums (
     artist_id INTEGER NOT NULL REFERENCES artists(id),
     title     TEXT NOT NULL,
     year      INTEGER,
-    path      TEXT NOT NULL UNIQUE
+    path      TEXT NOT NULL UNIQUE,
+    added     REAL
 );
 
 CREATE TABLE IF NOT EXISTS tracks (
@@ -132,6 +133,10 @@ def _migrate(con):
                 con.execute(f"ALTER TABLE {table} RENAME COLUMN {old} TO {new}")
     if _columns(con, "tracks") and "mtime" not in _columns(con, "tracks"):
         con.execute("ALTER TABLE tracks ADD COLUMN mtime REAL")
+    if _columns(con, "albums") and "added" not in _columns(con, "albums"):
+        # Before this column existed, the newest file of an album says when it arrived.
+        con.execute("ALTER TABLE albums ADD COLUMN added REAL")
+        con.execute("UPDATE albums SET added = (SELECT MAX(mtime) FROM tracks WHERE album_id = albums.id)")
     if _columns(con, "devices") and "guest" not in _columns(con, "devices"):
         con.execute("ALTER TABLE devices ADD COLUMN guest INTEGER NOT NULL DEFAULT 0")
     con.commit()

@@ -12,12 +12,13 @@ from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QPainter, QPixmap,
 from PySide6.QtWidgets import (QAbstractItemView, QApplication,
                                QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
                                QListWidgetItem, QMainWindow, QMenu, QMessageBox,
-                               QPushButton, QSplitter, QStackedWidget,
+                               QComboBox, QPushButton, QSplitter, QStackedWidget,
                                QTableWidgetItem, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
 from core import collection as col
 from core import folders as fo
+from core import library_order
 from core import stats
 from core.backup import BACKUP_DIR, backup_file, write_export
 from core.database import connect, database_path
@@ -31,12 +32,14 @@ from ui.history import History
 from ui.player_bar import PlayerBarMixin
 from ui.queue_panel import QueuePanelMixin
 from ui.settings_dialog import SettingsDialog
-from ui.style import BACKGROUND, COVER_SIZE, EXCLUDED, HEADER_COVER, LINK, MUTED, ORANGE, STYLESHEET, TEXT, format_duration
-from ui.widgets import (FOLDER_ROLE, DragGhost, DragGrid, DragTable, DragTree, PageHeader, PanelList, SmoothWheel, Toast,
+from ui.style import BACKGROUND, COVER_SIZE, EXCLUDED, GRID_COVER, GRID_COVER_MIN, GRID_COVER_STEP, HEADER_COVER, LINK, MUTED, ORANGE, STYLESHEET, TEXT, format_duration
+from ui.widgets import (FOLDER_ROLE, DragGhost, DragGrid, DragTable, DragTree, LetterBar, PageHeader, PanelList, SmoothWheel, Toast,
                         fade_in, fit_cover, link)
 
 ASK_DELAY_MS = 350
 TREE_FADE_MS = 600
+ORDERS = [(library_order.BY_NAME, "Por nombre"), (library_order.RECENT, "Agregados hace poco"),
+          (library_order.MOST_PLAYED, "Más escuchados")]
 LEAVE_SECONDS = 20   # a removed or excluded row stays grey this long, then disappears
 APP_ICON = Path(__file__).resolve().parent.parent / "assets" / "vostighard.svg"
 
@@ -182,6 +185,11 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         new_lay.addLayout(sync_row)
         lay.addWidget(new_row)
 
+        settings = QSettings("Vostighard", "Vostighard")
+        self.grid_cover = min(COVER_SIZE, max(GRID_COVER_MIN, int(settings.value("grid_cover", GRID_COVER))))
+        self.library_order = settings.value("library_order", library_order.BY_NAME)
+        if self.library_order not in dict(ORDERS):
+            self.library_order = library_order.BY_NAME
         self.artist_grid = self._grid("artist")
         self.artist_grid.itemDoubleClicked.connect(self._artist_grid_activated)
         self.artist_grid.customContextMenuRequested.connect(
@@ -193,7 +201,9 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             lambda target, sources: any(not s.data(FOLDER_ROLE) for s in sources))
         self.artist_grid.dropped_on.connect(self._dropped_on_artist)
         self.library_header = PageHeader()
-        page_artists = self._page(self.library_header, self.artist_grid)
+        self.library_order_box = self._order_box(self.library_header)
+        self.artist_letters = LetterBar(self.artist_grid)
+        page_artists = self._page(self.library_header, self._with_letters(self.artist_grid, self.artist_letters))
 
         self.header_folder_id = None
         self.folder_header = PageHeader(0, "← Biblioteca")
@@ -206,7 +216,9 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.folder_grid.itemDoubleClicked.connect(lambda it: self._go_to_artist(it.data(Qt.UserRole)))
         self.folder_grid.customContextMenuRequested.connect(
             lambda pos: self._grid_menu(self.folder_grid, pos, "artist"))
-        page_folder = self._page(self.folder_header, self.folder_grid)
+        self.folder_order_box = self._order_box(self.folder_header)
+        self.folder_letters = LetterBar(self.folder_grid)
+        page_folder = self._page(self.folder_header, self._with_letters(self.folder_grid, self.folder_letters))
 
         self.artist_header = PageHeader(HEADER_COVER, "← Biblioteca")
         self.artist_header.back.clicked.connect(self._artist_back)
@@ -342,7 +354,57 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         self.history.back.clear()   # nothing to go back to when the app opens
 
     def _grid(self, kind):
-        return DragGrid(kind, QSize(COVER_SIZE, COVER_SIZE), QSize(COVER_SIZE + 28, COVER_SIZE + 52))
+        size = self.grid_cover
+        grid = DragGrid(kind, QSize(size, size), QSize(size + 28, size + 52))
+        grid.zoomed.connect(self._zoom_grids)
+        return grid
+
+    def _zoom_grids(self, step):
+        size = min(COVER_SIZE, max(GRID_COVER_MIN, self.grid_cover + step * GRID_COVER_STEP))
+        if size == self.grid_cover:
+            return
+        self.grid_cover = size
+        for grid in (self.artist_grid, self.folder_grid, self.album_grid):
+            grid.set_cover_size(size)
+        QSettings("Vostighard", "Vostighard").setValue("grid_cover", size)
+
+    def _with_letters(self, grid, letters):
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        lay.addWidget(grid, 1)
+        lay.addWidget(letters)
+        letters.setVisible(self.library_order == library_order.BY_NAME)
+        return w
+
+    def _order_box(self, header):
+        box = QComboBox()
+        box.setFocusPolicy(Qt.NoFocus)
+        box.setToolTip("Orden de los artistas")
+        for key, text in ORDERS:
+            box.addItem(text, key)
+        box.setCurrentIndex([key for key, _ in ORDERS].index(self.library_order))
+        box.activated.connect(lambda index: self._set_library_order(box.itemData(index)))
+        header.actions.insertWidget(header.actions.count() - 1, box)
+        return box
+
+    def _set_library_order(self, order):
+        if order == self.library_order:
+            return
+        self.library_order = order
+        QSettings("Vostighard", "Vostighard").setValue("library_order", order)
+        index = [key for key, _ in ORDERS].index(order)
+        for box in (self.library_order_box, self.folder_order_box):
+            box.setCurrentIndex(index)
+        for letters in (self.artist_letters, self.folder_letters):
+            letters.setVisible(order == library_order.BY_NAME)
+        if self.pages.currentIndex() == PAGE_FOLDER:
+            self._show_folder(self.header_folder_id, from_order=True)
+            self.folder_grid.verticalScrollBar().setValue(0)
+        else:
+            self._show_library()
+            QTimer.singleShot(0, lambda: self.artist_grid.verticalScrollBar().setValue(0))
 
     def _page(self, header, content):
         w = QWidget()
@@ -712,9 +774,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             plural(len(artists), "artista", "artistas"), plural(albums, "álbum", "álbumes"),
             plural(tracks, "tema", "temas"), format_duration(seconds)))
         scroll = self.artist_grid.verticalScrollBar().value()
-        entries = ([("folder", f) for f in fo.list_all(self.con)]
-                   + [("artist", a) for a in fo.loose_artists(self.con)])
-        entries.sort(key=lambda entry: (entry[0] != "folder", entry[1]["name"].casefold()))   # folders first
+        entries = library_order.entries(self.con, self.library_order)
         self.artist_grid.clear()
         for kind, row in entries:
             if kind == "folder":
@@ -774,9 +834,9 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
         else:
             self._go_to_artist(it.data(Qt.UserRole))
 
-    def _show_folder(self, folder_id):
+    def _show_folder(self, folder_id, from_order=False):
         folder = fo.folder(self.con, folder_id)
-        members = fo.members(self.con, folder_id)
+        members = library_order.sort_artists(self.con, fo.members(self.con, folder_id), self.library_order)
         self._select_library_row()
         self.current_collection = None
         self.header_folder_id = folder_id
@@ -784,7 +844,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
             plural(len(members), "artista", "artistas"), tracks_summary(fo.tracks(self.con, folder_id))))
         self._fill_grid(self.folder_grid, members, "artist", lambda row: row["name"], resolve_artist)
         self._set_page(PAGE_FOLDER)
-        self._visit("folder", folder_id)
+        self._visit("folder", folder_id, replace=from_order)
 
     def _artist_back(self):
         folder = fo.folder_of(self.con, self.header_artist_id)

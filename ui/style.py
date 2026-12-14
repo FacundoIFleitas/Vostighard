@@ -1,6 +1,9 @@
 from pathlib import Path
 
-COVER_SIZE = 180
+COVER_SIZE = 240        # pixels of every cover image: the biggest the grids show
+GRID_COVER = 180        # the grids' cover size until changed with Ctrl + mouse wheel
+GRID_COVER_MIN = 100
+GRID_COVER_STEP = 20
 HEADER_COVER = 132
 BACKGROUND = "#16161A"
 ORANGE = "#D9822B"

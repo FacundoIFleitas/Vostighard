@@ -7,6 +7,7 @@ from PySide6.QtGui import QColor, QDrag, QFont, QFontMetrics, QPainter, QPen, QP
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QApplication, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QListWidget,
                                QPushButton, QSlider, QStyle, QTableWidget, QTreeWidget, QVBoxLayout, QWidget)
 
+from core.library_order import initial
 from ui.icons import icon
 from ui.style import BACKGROUND, LINK, MUTED, ORANGE, TEXT
 
@@ -292,6 +293,16 @@ def _make_drag_source(view):
     view.setSelectionMode(QAbstractItemView.ExtendedSelection)
 
 
+def first_visible(view):
+    """The first item whose cell shows at the top of a list or grid (cells have margins,
+    so a single point may fall between them)."""
+    for i in range(view.count()):
+        it = view.item(i)
+        if not it.isHidden() and view.visualItemRect(it).bottom() > 0:
+            return it
+    return None
+
+
 class DragGrid(DragPreview, QListWidget):
     """Icon grid of artists or albums; dragging carries (kind, id) of the selected items.
     expand(item) may give the refs of an item that stands for several (a folder).
@@ -299,6 +310,7 @@ class DragGrid(DragPreview, QListWidget):
     of the same grid: the target lights up and dropped_on(target, sources) is emitted."""
 
     dropped_on = Signal(object, list)
+    zoomed = Signal(int)   # +1 bigger, -1 smaller: Ctrl + mouse wheel
 
     def __init__(self, kind, icon_size, grid_size):
         super().__init__()
@@ -314,6 +326,7 @@ class DragGrid(DragPreview, QListWidget):
         self.edge_timer = QTimer(self)
         self.edge_timer.setInterval(EDGE_TICK_MS)
         self.edge_timer.timeout.connect(self._edge_scroll)
+        self.zoom_delta = 0
         self.setViewMode(QListWidget.IconMode)
         self.setIconSize(icon_size)
         self.setGridSize(grid_size)
@@ -323,6 +336,25 @@ class DragGrid(DragPreview, QListWidget):
         self.setWordWrap(True)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         _make_drag_source(self)   # after setMovement(Static), which turns dragging off
+
+    def set_cover_size(self, size):
+        """Icons of size x size, keeping the first visible item at the top."""
+        first = first_visible(self)
+        self.setIconSize(QSize(size, size))
+        self.setGridSize(QSize(size + 28, size + 52))
+        if first is not None:
+            self.scrollToItem(first, QAbstractItemView.PositionAtTop)
+
+    def wheelEvent(self, e):
+        if not e.modifiers() & Qt.ControlModifier:
+            super().wheelEvent(e)
+            return
+        e.accept()
+        self.zoom_delta += e.angleDelta().y()
+        while abs(self.zoom_delta) >= 120:
+            step = 1 if self.zoom_delta > 0 else -1
+            self.zoom_delta -= step * 120
+            self.zoomed.emit(step)
 
     def accept_drops_on_items(self, accepts):
         self.accepts = accepts
@@ -469,6 +501,118 @@ class DragGrid(DragPreview, QListWidget):
 
     def drag_preview(self, items):
         return _icon_pixmap(items[0].icon()), items[0].text().split("\n")[0]
+
+
+class LetterBar(QWidget):
+    """A-Z beside a grid sorted by name: a click (or dragging along it) jumps to the letter,
+    and so does hovering a letter while dragging something from the grid, to drop it far away.
+    ▲ goes to the top, where the folders are. A letter takes the first artist rather than a
+    folder that starts with it."""
+
+    LETTERS = ["▲", "#"] + [chr(c) for c in range(ord("A"), ord("Z") + 1)]
+
+    def __init__(self, grid):
+        super().__init__()
+        self.grid = grid
+        self.targets = None
+        self.hovered = None
+        self.setFixedWidth(24)
+        self.setAcceptDrops(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Saltar a una letra (también arrastrando un artista)")
+        grid.verticalScrollBar().valueChanged.connect(self.update)
+        model = grid.model()
+        for signal in (model.rowsInserted, model.rowsRemoved, model.modelReset, model.layoutChanged):
+            signal.connect(self._forget)
+
+    def _forget(self, *_):
+        self.targets = None
+        self.update()
+
+    def _targets(self):
+        """{letter: row}; rows rather than items, which the grid deletes when it is rebuilt."""
+        if self.targets is None:
+            self.targets, folders = {}, {}
+            for row in range(self.grid.count()):
+                it = self.grid.item(row)
+                found = folders if it.data(FOLDER_ROLE) else self.targets
+                found.setdefault(initial(it.text()), row)
+            for letter, row in folders.items():
+                self.targets.setdefault(letter, row)
+        return self.targets
+
+    def _letter_at(self, y):
+        row = int(y * len(self.LETTERS) / max(1, self.height()))
+        return self.LETTERS[min(max(row, 0), len(self.LETTERS) - 1)]
+
+    def jump(self, letter):
+        if letter == "▲":
+            self.grid.verticalScrollBar().setValue(0)
+            return
+        targets = self._targets()
+        for candidate in self.LETTERS[self.LETTERS.index(letter):]:
+            if candidate in targets:
+                self.grid.scrollToItem(self.grid.item(targets[candidate]), QAbstractItemView.PositionAtTop)
+                return
+        self.grid.verticalScrollBar().setValue(self.grid.verticalScrollBar().maximum())
+
+    def _current(self):
+        it = first_visible(self.grid)
+        if it is None or self.grid.verticalScrollBar().value() == 0:
+            return "▲"
+        top = self.grid.visualItemRect(it).top()
+        row = self.grid.row(it)
+        while row + 1 < self.grid.count() and self.grid.visualItemRect(self.grid.item(row + 1)).top() == top:
+            row += 1   # the top row's last item: a jump puts the letter's first artist in that row
+        it = self.grid.item(row)
+        return "▲" if it.data(FOLDER_ROLE) else initial(it.text())
+
+    def mousePressEvent(self, e):
+        self.jump(self._letter_at(e.position().y()))
+
+    def mouseMoveEvent(self, e):
+        if e.buttons() & Qt.LeftButton:
+            self.jump(self._letter_at(e.position().y()))
+
+    def dragEnterEvent(self, e):
+        if e.source() is self.grid:
+            e.accept()
+        else:
+            e.ignore()
+
+    def dragMoveEvent(self, e):
+        letter = self._letter_at(e.position().y())
+        if letter != self.hovered:
+            self.hovered = letter
+            self.jump(letter)
+            self.update()
+        e.accept()
+
+    def dragLeaveEvent(self, e):
+        self.hovered = None
+        self.update()
+
+    def dropEvent(self, e):
+        self.hovered = None
+        self.update()
+        e.ignore()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        font = QFont(self.font())
+        font.setPixelSize(max(8, min(12, self.height() // len(self.LETTERS) - 2)))
+        font.setBold(True)
+        p.setFont(font)
+        targets, current = self._targets(), self._current()
+        step = self.height() / len(self.LETTERS)
+        for i, letter in enumerate(self.LETTERS):
+            rect = QRectF(0, i * step, self.width(), step)
+            if letter == self.hovered:
+                p.fillRect(rect.adjusted(2, 0, -2, 0), _orange(60))
+            color = ORANGE if letter == current else TEXT if letter == "▲" or letter in targets else "#4A4740"
+            p.setPen(QColor(color))
+            p.drawText(rect, Qt.AlignCenter, letter)
+        p.end()
 
 
 class DragTable(DragPreview, QTableWidget):

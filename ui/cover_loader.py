@@ -53,7 +53,7 @@ class _Task(QRunnable):
         except OSError:
             return None
         kind = self.key.split(":")[0]
-        digest = hashlib.sha1(f"{kind}:{self.folder}".encode()).hexdigest()
+        digest = hashlib.sha1(f"{kind}:{COVER_SIZE}:{self.folder}".encode()).hexdigest()
         return Path(self.cache_dir) / f"{digest}-{mtime}.jpg"
 
     def _load(self):

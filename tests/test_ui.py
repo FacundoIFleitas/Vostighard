@@ -9,7 +9,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QCoreApplication, QEvent, QPointF, QSettings, Qt, QTimer  # noqa: E402
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QSettings, Qt, QTimer  # noqa: E402
 from PySide6.QtGui import QDragMoveEvent, QDropEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox  # noqa: E402
 
@@ -673,6 +673,101 @@ def drop_on_grid_item(grid, sources, target):
     grid.dropEvent(event)
     QCoreApplication.processEvents()
     return lit
+
+
+def letter_grid(names, folders=()):
+    from PySide6.QtCore import QSize
+    from PySide6.QtWidgets import QListWidgetItem
+    from ui.widgets import FOLDER_ROLE, DragGrid, LetterBar
+    grid = DragGrid("artist", QSize(60, 60), QSize(90, 90))
+    for name in folders:
+        folder = QListWidgetItem(name)
+        folder.setData(FOLDER_ROLE, True)
+        grid.addItem(folder)
+    for name in names:
+        grid.addItem(QListWidgetItem(name))
+    letters = LetterBar(grid)
+    from PySide6.QtWidgets import QHBoxLayout, QWidget
+    holder = QWidget()   # as in the window: Qt owns and deletes both together
+    lay = QHBoxLayout(holder)
+    lay.addWidget(grid)
+    lay.addWidget(letters)
+    holder.resize(430, 560)
+    holder.show()
+    wait(0.05)
+    grid.holder = holder
+    return grid, letters
+
+
+def test_the_letter_bar_jumps_to_artists_not_to_folders(qapp):
+    names = [f"{letter} artista {i}" for letter in "ABMPZ" for i in range(12)]
+    grid, letters = letter_grid(names, folders=["Metal", "Punk"])
+    at_top = lambda name: abs(grid.visualItemRect(grid.findItems(name, Qt.MatchExactly)[0]).top()) <= 2
+    letters.jump("M")
+    assert at_top("M artista 0") and not at_top("Metal")   # the artist, not the Metal folder
+    assert letters._current() == "M"
+    letters.jump("C")                 # nothing under C: the next letter that has something
+    assert at_top("M artista 0")
+    letters.jump("▲")
+    assert at_top("Metal") and letters._current() == "▲"
+    letters.jump("Z")
+    assert grid.verticalScrollBar().value() > 0
+    grid.clear()
+    grid.addItem("Nuevo")
+    assert "N" in letters._targets() and "A" not in letters._targets()   # follows the grid's changes
+
+
+def test_hovering_a_letter_while_dragging_from_the_grid_jumps_there(qapp):
+    from PySide6.QtCore import QMimeData
+    grid, letters = letter_grid([f"{letter} artista {i}" for letter in "ABMPZ" for i in range(12)])
+
+    class Move(QDragMoveEvent):
+        def __init__(self, y, source):
+            super().__init__(QPointF(10, y).toPoint(), Qt.CopyAction, QMimeData(), Qt.LeftButton, Qt.NoModifier)
+            self.from_ = source
+
+        def source(self):
+            return self.from_
+
+    y_of = lambda letter: (letters.LETTERS.index(letter) + 0.5) * letters.height() / len(letters.LETTERS)
+    letters.dragMoveEvent(Move(y_of("P"), grid))
+    assert abs(grid.visualItemRect(grid.findItems("P artista 0", Qt.MatchExactly)[0]).top()) <= 2
+    assert letters.hovered == "P"
+    letters.dragLeaveEvent(None)
+    assert letters.hovered is None
+
+
+def test_library_order_and_grid_size_are_chosen_and_remembered(window, monkeypatch):
+    from core import library_order, stats
+    from ui.style import GRID_COVER, GRID_COVER_STEP
+    window._show_library()
+    assert grid_names(window.artist_grid) == [("Almendra", False), ("Pescado Rabioso", False)]
+    assert window.artist_letters.isVisibleTo(window)
+
+    track = window.con.execute(
+        "SELECT t.id FROM tracks t JOIN albums al ON al.id = t.album_id WHERE al.artist_id = ?",
+        (artist_id(window, "Pescado Rabioso"),)).fetchone()[0]
+    stats.record(window.con, track)
+    box = window.library_order_box
+    box.activated.emit([box.itemData(i) for i in range(box.count())].index(library_order.MOST_PLAYED))
+    assert grid_names(window.artist_grid) == [("Pescado Rabioso", False), ("Almendra", False)]
+    assert not window.artist_letters.isVisibleTo(window)   # letters only make sense by name
+    assert window.folder_order_box.currentData() == library_order.MOST_PLAYED
+    assert QSettings("Vostighard", "Vostighard").value("library_order") == library_order.MOST_PLAYED
+
+    from PySide6.QtGui import QWheelEvent
+    def ctrl_wheel(notches):
+        e = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, 120 * notches),
+                        Qt.NoButton, Qt.ControlModifier, Qt.NoScrollPhase, False)
+        window.artist_grid.wheelEvent(e)
+    ctrl_wheel(-2)
+    assert window.grid_cover == GRID_COVER - 2 * GRID_COVER_STEP
+    assert window.album_grid.iconSize().width() == window.grid_cover == window.folder_grid.iconSize().width()
+    assert int(QSettings("Vostighard", "Vostighard").value("grid_cover")) == window.grid_cover
+    for _ in range(20):
+        ctrl_wheel(1)
+    from ui.style import COVER_SIZE
+    assert window.grid_cover == COVER_SIZE   # no bigger than the images
 
 
 def test_dragging_near_an_edge_scrolls_the_grid_to_reach_a_far_target(qapp):
