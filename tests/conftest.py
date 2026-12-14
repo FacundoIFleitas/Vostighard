@@ -47,5 +47,6 @@ def pytest_runtest_logreport(report):
         return
     lines = str(report.longrepr).splitlines()[-25:]
     text = "\n".join(lines).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-    sys.__stdout__.write(f"::error title={report.nodeid}::{text}\n")
+    title = report.nodeid.replace("%", "%25").replace(":", "%3A").replace(",", "%2C")
+    sys.__stdout__.write(f"\n::error title={title}::{text}\n")
     sys.__stdout__.flush()
