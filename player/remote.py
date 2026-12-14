@@ -19,6 +19,7 @@ from pathlib import Path
 WINDOWS = sys.platform == "win32"
 TIMEOUT = 12
 MAX_LINE = 4 * 1024 * 1024
+PIPE_ATTEMPTS = 10   # half a second
 
 
 class Closed(Exception):
@@ -47,7 +48,7 @@ def alive(where=None):
     where = where or address()
     try:
         if WINDOWS:
-            open(where, "r+b", buffering=0).close()
+            _open_pipe(where).close()
         else:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
                 s.settimeout(1)
@@ -114,19 +115,21 @@ def _exchange(where, data, timeout):
         return _read_line(s.recv)
 
 
-def _over_pipe(where, data):
-    """Blocking: the caller waits on it from another thread with its own time limit."""
-    for attempt in range(20):
+def _open_pipe(where, attempts=PIPE_ATTEMPTS):
+    """Right after a client leaves, the app has no free instance of its pipe until its loop
+    makes the next one (Windows then says it does not exist, or that it is busy): retry a moment."""
+    for attempt in range(attempts):
         try:
-            pipe = open(where, "r+b", buffering=0)
-            break
-        except FileNotFoundError:
-            raise
-        except OSError:   # all instances busy for a moment
-            if attempt == 19:
+            return open(where, "r+b", buffering=0)
+        except OSError:
+            if attempt == attempts - 1:
                 raise
             time.sleep(0.05)
-    with pipe:
+
+
+def _over_pipe(where, data):
+    """Blocking: the caller waits on it from another thread with its own time limit."""
+    with _open_pipe(where) as pipe:
         pipe.write(data)
         return _read_line(pipe.read)
 
