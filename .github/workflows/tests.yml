@@ -40,4 +40,15 @@ jobs:
           "$env:RUNNER_TEMP\mpv" | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - run: python -m pip install -r requirements.txt
-      - run: python -m pytest -q
+      - name: Pruebas
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m pytest -q -rfE 2>&1 | tee pytest.txt
+
+      # The full log needs a login to read; an annotation does not.
+      - name: Lo último que dijo pytest
+        if: failure()
+        shell: bash
+        run: |
+          tail -n 60 pytest.txt | python -c "import sys; t = sys.stdin.read(); print('::error title=pytest::' + t.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))"
