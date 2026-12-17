@@ -114,8 +114,14 @@ _RENAMED_COLUMNS = {
 }
 
 
+BUSY_SECONDS = 30
+
+
 def connect(path=None):
-    con = sqlite3.connect(path or database_path())
+    """WAL: the phone server reading (a song streams for minutes) and the app writing never
+    block each other; a write that waits for another write gets BUSY_SECONDS."""
+    con = sqlite3.connect(path or database_path(), timeout=BUSY_SECONDS)
+    con.execute("PRAGMA journal_mode = WAL")
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
     _migrate(con)

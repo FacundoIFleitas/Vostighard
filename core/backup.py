@@ -17,6 +17,17 @@ BACKUP_DIR = data_dir() / "backups"
 KEEP = 10
 
 
+def restore(backup, db_path):
+    """Copy a backup over the database through SQLite, never as a plain file: a plain copy
+    would be mixed with what the database still has in its WAL file."""
+    source = sqlite3.connect(backup)
+    target = sqlite3.connect(db_path)
+    with target:
+        source.backup(target)
+    source.close()
+    target.close()
+
+
 def backup_file(db_path, dest=BACKUP_DIR, keep=KEEP):
     """Copy the database (safely, even while open). Identical copies are not kept twice.
     Returns the new backup path, or None if nothing changed or there is no database."""

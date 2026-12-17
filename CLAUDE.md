@@ -41,6 +41,7 @@ El código (nombres de funciones, variables, archivos, columnas de la base) va e
 - Botón "Bit-perfect" = volumen de mpv fijo en 100.
 - Ecualizador: propiedad `af` de mpv con `@eq:lavfi=[volume=-XdB,equalizer=...]`; la preamplificación baja tanto como la banda más subida (no satura). Apagado por defecto; Bit-perfect lo pone en pausa. No cambia la frecuencia de salida.
 - Normalización: ganancia por archivo con la opción `volume-gain` en `loadfile` (no contagia al siguiente; gapless intacto). Medición: mpv con `keep-open=always`, `ao=null` untimed, `af=@m:lavfi=[ebur128=metadata=1:peak=sample]`; se cargan los archivos con `pause=no` (keep-open deja pausado), se espera por sondeo `eof-reached` con el `playlist_entry_id` correcto (un observador no ve true -> true) y se lee `_get_property("af-metadata/m")` (es propiedad, no opción). Coincide con ffmpeg. Se mide si la normalización está activa o si hay algún celular vinculado (el celular usa las mismas mediciones).
+- SQLite en modo WAL (`core.database.connect`, timeout 30 s): el servidor deja una lectura abierta mientras manda un tema y, sin WAL, una escritura de la app esperaba 5 s, fallaba y quedaba trabada bloqueando a todos ("database is locked", visto el 2026-12-17). Restaurar copias con `core.backup.restore` (API de backup de SQLite), nunca copiando el archivo: se mezclaría con el -wal.
 - `loadfile` de python-mpv hay que llamarlo con argumentos por nombre (`url=`, `flags=`) para obtener el `playlist_entry_id`.
 
 ## Estado actual

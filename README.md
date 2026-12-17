@@ -251,7 +251,7 @@ También se puede sincronizar la biblioteca sin abrir la app: `.venv/bin/python 
 
 | Qué | Dónde |
 |---|---|
-| Base de datos | `~/.local/share/vostighard/vostighard.db` |
+| Base de datos | `~/.local/share/vostighard/vostighard.db` (con sus archivos `-wal` y `-shm` al lado; para copiarla a mano, cerrá antes la app) |
 | Configuración | `~/.config/Vostighard/Vostighard.conf` |
 | Copias de seguridad | `~/.local/share/vostighard/backups` |
 | Miniaturas de portadas | `~/.cache/vostighard/covers` (se pueden borrar desde Configuración) |
