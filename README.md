@@ -89,7 +89,7 @@ Música/
 - Los temas sueltos directamente en la carpeta del artista se agrupan en un álbum "(sueltos)".
 - Cada carpeta es un artista distinto: "Pappo" y "Pappo's Blues" se muestran por separado, y nunca se mezclan.
 
-Cuando agregues, cambies o borres música, tocá **Actualizar biblioteca** (abajo a la izquierda), o activá en Configuración "Buscar cambios en la carpeta al abrir la app". Solo se vuelven a leer los archivos que cambiaron. Si renombrás o movés un disco, conserva sus colecciones y estadísticas.
+Cuando agregues, cambies o borres música, tocá **Actualizar biblioteca** (abajo a la izquierda), o activá en Configuración "Buscar cambios en la carpeta al abrir la app". Solo se vuelven a leer los archivos que cambiaron. Si renombrás o movés un disco, conserva sus colecciones y estadísticas. Si te olvidás y ponés a sonar algo cuyo archivo ya no está, la app te avisa y te ofrece actualizarla.
 
 ## Cómo se usa
 

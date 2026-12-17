@@ -1040,3 +1040,17 @@ def test_the_mouse_wheel_glides_a_fixed_distance(window):
     assert wait_for(lambda: bar.value() == 2 * WHEEL_STEP_PX)
     wheel(view, -5)                      # never past the top
     assert wait_for(lambda: bar.value() == 0)
+
+
+def test_missing_files_offer_to_update_the_library(window, monkeypatch):
+    album = album_id(window, "Almendra II")
+    window.con.execute("UPDATE tracks SET path = '/no/existe/' || id || '.wav' WHERE album_id = ?", (album,))
+    window.con.commit()
+    asked, synced = [], []
+    monkeypatch.setattr(window, "_ask_sync", lambda missing: asked.append(missing) or True)
+    monkeypatch.setattr(window, "_sync_library", lambda: synced.append(True))
+    tracks = col.tracks_of_album(window.con, album)
+    window.engine.play(tracks[0], tracks, None)
+    assert wait_for(lambda: asked, timeout=10)
+    assert 1 <= asked[0] <= len(tracks)
+    assert synced and "No encuentro" in window.np_sub.text()

@@ -2,7 +2,7 @@ import sys
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QKeySequence, QPixmap, QShortcut
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from core.covers import album_cover
 from player.audio_output import describe, device_formats, file_format
@@ -163,6 +163,7 @@ class PlayerBarMixin:
         e.paused.connect(self._show_paused)
         e.stopped.connect(self._on_stopped)
         e.error.connect(self.np_sub.setText)
+        e.gave_up.connect(self._playback_gave_up)
 
         start_volume = int(settings.value("volume", settings.value("volumen", 100)))
         self.volume.setValue(start_volume)
@@ -221,6 +222,28 @@ class PlayerBarMixin:
         if warning:
             text += f'  <span style="color:{LINK}">→ {warning}</span>'
         self.np_format.setText(text)
+
+    def _playback_gave_up(self, missing):
+        """Nothing could be played. Missing files almost always mean the music moved."""
+        if not missing:
+            self.toast.show_text("No se pudo reproducir: revisá la salida de sonido")
+            return
+        QTimer.singleShot(0, lambda: self._offer_sync(missing))   # not from inside mpv's events
+
+    def _offer_sync(self, missing):
+        if self.sync is None and self._ask_sync(missing):
+            self._sync_library()
+
+    def _ask_sync(self, missing):
+        what = "el archivo de un tema" if missing == 1 else f"los archivos de {missing} temas"
+        box = QMessageBox(QMessageBox.Warning, "Faltan archivos",
+                          f"No encuentro {what} en la carpeta de música: puede que se hayan movido o "
+                          "renombrado.\n\nActualizar la biblioteca la vuelve a leer; las colecciones y "
+                          "las escuchas siguen a los temas movidos.", parent=self)
+        update = box.addButton("Actualizar biblioteca", QMessageBox.AcceptRole)
+        box.addButton("Ahora no", QMessageBox.RejectRole)
+        box.exec()
+        return box.clickedButton() is update
 
     def _set_bit_perfect(self, on):
         settings = QSettings("Vostighard", "Vostighard")

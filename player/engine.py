@@ -1,4 +1,5 @@
 import locale
+import os
 import sys
 
 import mpv
@@ -25,6 +26,7 @@ class Engine(QObject):
     paused = Signal(bool)
     stopped = Signal()
     error = Signal(str)
+    gave_up = Signal(int)   # playback stopped after files failed; how many of them do not exist
     queue_changed = Signal()
     queued = Signal(int)   # how many tracks were just added to the queue
     listened = Signal(object)
@@ -49,6 +51,7 @@ class Engine(QObject):
         self._offset = 0.0          # where the current track started (resumed sessions)
         self._started = False
         self._failures = 0
+        self._tried = []   # since the last track that played
         self.normalization = "off"
         self.fade = True            # soften pausing and resuming
         self._volume = 100          # the volume asked for; a fade moves mpv's around it
@@ -111,6 +114,7 @@ class Engine(QObject):
         self._close_track(False)
         self.collection_id = collection_id
         self._failures = 0
+        self._tried = []   # since the last track that played
         first = self.order.start(tracks, track, self._saved_weights())
         self._load(first)
 
@@ -118,6 +122,7 @@ class Engine(QObject):
         """Load a previous session's track paused at 'position'; nothing sounds until play."""
         self.collection_id = collection_id
         self._failures = 0
+        self._tried = []   # since the last track that played
         self.order.start(tracks, track, self._saved_weights())
         self._load(track, start=position, paused=True)
 
@@ -337,6 +342,7 @@ class Engine(QObject):
     def _begin(self, track, start=0.0):
         self._max_pos = self._offset = start
         self._started = False
+        self._tried.append(track)
         self.track_changed.emit(track)
 
     def _sync_preload(self):
@@ -388,7 +394,10 @@ class Engine(QObject):
         if reason == mpv.MpvEventEndFile.ERROR and entry_id == self._playing_id:
             self._failed_id = entry_id
             track = self._entries.get(entry_id)
-            self.error.emit(f"No se pudo reproducir: {track['path'] if track else '?'}")
+            if track is not None and not os.path.exists(track["path"]):
+                self.error.emit(f"No encuentro el archivo de «{track['title']}»")
+            else:
+                self.error.emit(f"No se pudo reproducir: {track['path'] if track else '?'}")
 
     def _on_idle(self):
         """mpv ran out of files (nothing preloaded, or the preloaded one failed too)."""
@@ -401,8 +410,14 @@ class Engine(QObject):
         if track is None:
             self.order.current = None
             self.stopped.emit()
+            if self._failures:
+                self.gave_up.emit(self._missing())
             return
         self._load(track)
+
+    def _missing(self):
+        """How many of the tracks tried since the last one that played have no file."""
+        return len({t["id"] for t in self._tried if not os.path.exists(t["path"])})
 
     def _count_failure(self):
         """False when too many files in a row failed and playback stopped."""
@@ -411,6 +426,7 @@ class Engine(QObject):
             self.player.stop()
             self.order.current = None
             self.stopped.emit()
+            self.gave_up.emit(self._missing())
             return False
         return True
 
@@ -448,6 +464,7 @@ class Engine(QObject):
                 return
             self._started = True
             self._failures = 0
+            self._tried = []   # since the last track that played
         self._max_pos = max(self._max_pos, seconds)
         duration = self.player.duration or self.current["duration"] or 0
         self.position.emit(seconds, float(duration))
