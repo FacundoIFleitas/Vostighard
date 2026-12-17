@@ -272,9 +272,17 @@ tools/    herramientas de línea de comandos
 tests/    pruebas (pytest)
 ```
 
-### En Windows (en preparación)
+### En Windows
 
-La versión de Windows todavía no tiene instalador. Para probarla desde el código:
+**Con el instalador:** bajá `vostighard-setup-<versión>.exe` y abrilo. Se instala solo para tu usuario (no pide permiso de administrador) y deja Vostighard en el menú Inicio; si querés, también un acceso en el escritorio y el servidor para el celular arrancando con Windows. Como todavía no está firmado, Windows avisa que es de un editor desconocido: **Más información → Ejecutar de todas formas**. Para quitarlo: **Configuración → Aplicaciones → Vostighard → Desinstalar**; tu base, colecciones y configuración quedan en `%LOCALAPPDATA%\Vostighard` por si lo volvés a instalar.
+
+Para usar el celular, instalá también [Tailscale para Windows](https://tailscale.com/download) e iniciá sesión. Después, en **Configuración → Celulares**: si el servidor no está andando, el botón **Iniciar el servidor** lo prende (y queda para cada inicio de Windows); ahí mismo elegís la conexión y vinculás el celular.
+
+GitHub arma el instalador en cada cambio de `master`: en la pestaña **Actions**, **Programa de Windows**, el archivo `vostighard-setup`.
+
+Las teclas de medios y el panel de medios de Windows (**Windows + A**) necesitan las piezas multimedia de Windows. Las ediciones **N** no las traen: se instalan gratis desde **Configuración → Aplicaciones → Características opcionales → Media Feature Pack**. Sin ellas Vostighard suena igual, solo que sin ese panel.
+
+**Desde el código** (para programar):
 
 1. Instalá [Python 3.14](https://www.python.org/downloads/) (tildando *Add python.exe to PATH*) y [Git for Windows](https://git-scm.com/download/win).
 2. En PowerShell:
@@ -288,11 +296,9 @@ La versión de Windows todavía no tiene instalador. Para probarla desde el cód
 
 3. Bajá el archivo `mpv-dev-x86_64-<fecha>-git-….7z` de [mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake/releases) y copiá `libmpv-2.dll` a una carpeta `mpv` dentro de `Vostighard`.
 4. Abrí la app con `.venv\Scripts\python main.py`.
-
-Las teclas de medios y el panel de medios de Windows (**Windows + A**) necesitan las piezas multimedia de Windows. Las ediciones **N** no las traen: se instalan gratis desde **Configuración → Aplicaciones → Características opcionales → Media Feature Pack**. Sin ellas Vostighard suena igual, solo que sin ese panel.
 5. Para que el servidor del celular arranque solo al iniciar sesión: `.venv\Scripts\python -m tools.install_server` (con Tailscale para Windows instalado y conectado).
 
-GitHub arma el programa de Windows en cada cambio de `master`: en la pestaña **Actions**, **Programa de Windows**, el archivo `vostighard-windows` trae la carpeta con `Vostighard.exe` (todavía sin instalador ni firma, así que Windows avisa que es de un editor desconocido).
+Para armar el instalador vos mismo: `pip install pyinstaller`, [Inno Setup 6](https://jrsoftware.org/isinfo.php) y `python -m tools.build_windows` (deja todo en `dist`).
 
 ## Licencia
 

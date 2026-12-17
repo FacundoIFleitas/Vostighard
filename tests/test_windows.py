@@ -115,3 +115,18 @@ def test_a_windows_n_edition_is_told_what_is_missing():
     assert "Media Feature Pack" in explain(error)
     other = OSError("otra cosa")
     assert explain(other) is other
+
+
+def test_the_installer_gets_the_version_and_the_built_program():
+    from core import __version__
+    from tools import build_windows
+    command = build_windows.installer_command("ISCC", icon="x.ico")
+    assert f"/DAppVersion={__version__}" in command
+    assert any(a.startswith("/DSourceDir=") and a.endswith("Vostighard") for a in command)
+    assert command[-1].endswith("vostighard.iss")
+    script = build_windows.SCRIPT.read_text(encoding="utf-8")
+    # no administrator, and the program apart from the user's data (core.paths.data_dir)
+    assert "PrivilegesRequired=lowest" in script
+    assert r"{localappdata}\Programs\Vostighard" in script
+    # the server is started the same way tools.install_server does it
+    assert '"Vostighard Servidor"' in script and "server --port 8765" in script

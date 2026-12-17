@@ -1,7 +1,8 @@
+import sys
 import urllib.request
 from datetime import datetime
 
-from PySide6.QtCore import QProcess, Qt
+from PySide6.QtCore import QProcess, Qt, QTimer
 from PySide6.QtGui import QColor, QImage, QPixmap
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
@@ -14,6 +15,12 @@ QR_MODULE = 8   # pixels per QR square
 
 def when(timestamp):
     return datetime.fromtimestamp(timestamp).strftime("%d/%m/%Y %H:%M") if timestamp else "nunca"
+
+
+WINDOWS = sys.platform == "win32"
+NO_TAILSCALE = ("No encuentro Tailscale en esta PC: instalalo desde tailscale.com/download e iniciá sesión."
+                if WINDOWS else "No encuentro Tailscale en esta PC: instalalo y conectalo con «sudo tailscale up».")
+PERMISSION_HINT = "" if WINDOWS else "\nSi es un permiso: sudo tailscale set --operator=$USER"
 
 
 def server_running(port=PORT):
@@ -107,6 +114,9 @@ class PhonesDialog(QDialog):
         self.status = QLabel()
         self.status.setObjectName("help")
         self.status.setWordWrap(True)
+        self.start_server = QPushButton("Iniciar el servidor (y con cada inicio de Windows)")
+        self.start_server.clicked.connect(self._start_server)
+        self.start_server.hide()
 
         pair = QPushButton("Vincular un celular...")
         pair.setObjectName("primary")
@@ -147,6 +157,7 @@ class PhonesDialog(QDialog):
         lay.addWidget(self.private)
         lay.addWidget(self.connection)
         lay.addWidget(self.status)
+        lay.addWidget(self.start_server)
         lay.addWidget(buttons)
         self._refresh()
         self._show_connection(publish.status())
@@ -189,7 +200,7 @@ class PhonesDialog(QDialog):
                 return
             self.process = None
             failed = None if code == 0 else ("No se pudo cambiar: " + "".join(output).strip()[-300:]
-                                             + "\nSi es un permiso: sudo tailscale set --operator=$USER")
+                                             + PERMISSION_HINT)
             self._show_connection(publish.status(), failed)
 
         def start():
@@ -223,12 +234,31 @@ class PhonesDialog(QDialog):
         if not self.list.count():
             self.list.addItem(QListWidgetItem("Ningún celular vinculado"))
             self.list.item(0).setFlags(Qt.NoItemFlags)
-        notes = []
-        if not server_running():
-            notes.append("El servidor para el celular no está andando: instalalo con "
-                         "python -m tools.install_server.")
-        self.status.setText("\n".join(notes))
+        running = server_running()
+        if running:
+            self.status.setText("")
+        elif WINDOWS:
+            self.status.setText("El servidor para el celular no está andando.")
+        else:
+            self.status.setText("El servidor para el celular no está andando: instalalo con "
+                                "python -m tools.install_server.")
+        self.start_server.setVisible(WINDOWS and not running)
         self._update_buttons()
+
+    def _start_server(self):
+        from tools.install_server import start_windows_server
+        try:
+            start_windows_server()
+        except OSError as e:
+            self.status.setText(f"No pude iniciar el servidor: {e}")
+            return
+        self.start_server.setEnabled(False)
+        self.status.setText("Iniciando el servidor...")
+        QTimer.singleShot(3000, self._server_started)
+
+    def _server_started(self):
+        self.start_server.setEnabled(True)
+        self._refresh()
 
     def _update_buttons(self):
         item = self.list.currentItem()
@@ -247,8 +277,7 @@ class PhonesDialog(QDialog):
     def _pair(self):
         url = devices.tailscale_url()
         if url is None:
-            QMessageBox.warning(self, "Vincular celular",
-                                "No encuentro Tailscale en esta PC: instalalo y conectalo con «sudo tailscale up».")
+            QMessageBox.warning(self, "Vincular celular", NO_TAILSCALE)
             return
         dialog = PairDialog(self)
         name = dialog.name.text().strip() if dialog.exec() == QDialog.Accepted else ""

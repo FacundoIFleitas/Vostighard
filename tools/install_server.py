@@ -60,14 +60,19 @@ def publish_with_tailscale(mode, ok=True):
     return ok
 
 
-def install_windows(mode):
+def start_windows_server():
+    """The server starts with each Windows session, and now. Used by Configuración → Celulares too."""
     import winreg
     command = windows_command()
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
         winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, subprocess.list2cmdline(command))
-    print("El servidor va a arrancar solo al iniciar sesión en Windows.")
     subprocess.Popen(command, creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def install_windows(mode):
+    start_windows_server()
+    print("El servidor va a arrancar solo al iniciar sesión en Windows.")
     if publish_with_tailscale(mode):
         print("\nListo. Para vincular un celular: Configuración → Celulares en Vostighard.")
     else:

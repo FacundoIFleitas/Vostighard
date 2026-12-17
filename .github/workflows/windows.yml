@@ -32,6 +32,11 @@ jobs:
           Invoke-WebRequest $asset.browser_download_url -OutFile "$env:RUNNER_TEMP\mpv-dev.7z"
           7z e "$env:RUNNER_TEMP\mpv-dev.7z" libmpv-2.dll -ompv
 
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
       - run: python -m pip install -r requirements.txt pyinstaller
       - run: python -m tools.build_windows
 
@@ -44,7 +49,40 @@ jobs:
           Get-Content $out
           if ($p.ExitCode -ne 0) { exit 1 }
 
+      - name: El instalador instala, arranca y desinstala
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $setup = Get-ChildItem dist\vostighard-setup-*.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/TASKS=server" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "instalación: $($p.ExitCode)" }
+          $app = "$env:LOCALAPPDATA\Programs\Vostighard"
+          $out = "$env:RUNNER_TEMP\installed.txt"
+          $p = Start-Process "$app\Vostighard.exe" -ArgumentList "check", $out -Wait -PassThru
+          Get-Content $out
+          if ($p.ExitCode -ne 0) { throw "el programa instalado no arranca" }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Vostighard\Vostighard.lnk")) { throw "falta el acceso en el menú Inicio" }
+          $run = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "Vostighard Servidor" -ErrorAction SilentlyContinue
+          if (-not $run) { throw "el servidor no quedó para arrancar con Windows" }
+          $ok = $false
+          foreach ($i in 1..30) {
+            try { Invoke-RestMethod http://127.0.0.1:8765/api/v1/info | Out-Host; $ok = $true; break } catch { Start-Sleep 1 }
+          }
+          if (-not $ok) { throw "el servidor instalado no contesta" }
+          $p = Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "desinstalación: $($p.ExitCode)" }
+          Start-Sleep 3
+          if (Test-Path "$app\Vostighard.exe") { throw "quedó el programa después de desinstalar" }
+          if (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "Vostighard Servidor" -ErrorAction SilentlyContinue) { throw "quedó el arranque del servidor" }
+          "instalar y desinstalar: bien"
+
       - uses: actions/upload-artifact@v4
         with:
           name: vostighard-windows
           path: dist/Vostighard
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vostighard-setup
+          path: dist/vostighard-setup-*.exe
+          compression-level: 0
