@@ -18,7 +18,7 @@ Necesita una versión de Ubuntu que traiga PySide6 (la parte de Qt para Python),
 Descargá `vostighard_<versión>_all.deb` desde la sección **Releases** del repositorio e instalalo con:
 
 ```bash
-sudo apt install ./vostighard_0.3.0_all.deb
+sudo apt install ./vostighard_0.4.0_all.deb
 ```
 
 `apt` instala también lo que haga falta (Python, Qt y mpv de Ubuntu). Después, Vostighard aparece en el menú de aplicaciones, o se abre con el comando `vostighard`. Para desinstalarlo: `sudo apt remove vostighard` (tu biblioteca, colecciones y configuración no se borran).
