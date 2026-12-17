@@ -105,3 +105,13 @@ def test_windows_media_buttons_reach_the_player(tmp_path):
     controls.stop()
     if sys.platform != "win32":
         assert controls.controls is None and controls.error is not None
+
+
+def test_a_windows_n_edition_is_told_what_is_missing():
+    from player.smtc import explain
+    class WindowsError(OSError):   # what Windows raises: OSError with its code in winerror
+        winerror = -2147024770
+    error = WindowsError("No se puede encontrar el módulo especificado")
+    assert "Media Feature Pack" in explain(error)
+    other = OSError("otra cosa")
+    assert explain(other) is other

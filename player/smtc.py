@@ -9,6 +9,17 @@ from PySide6.QtCore import QObject, Signal
 from player.art import cover_path
 
 
+MODULE_NOT_FOUND = -2147024770   # 0x8007007E: Windows N editions lack Media Foundation
+
+
+def explain(error):
+    codes = (getattr(error, "winerror", None), getattr(error, "hresult", None))
+    if MODULE_NOT_FOUND in codes or str(MODULE_NOT_FOUND) in str(error):
+        return ("falta el Media Feature Pack de Windows (las ediciones N no lo traen): "
+                "Configuración → Aplicaciones → Características opcionales")
+    return error
+
+
 class Smtc(QObject):
     next = Signal()
     previous = Signal()
@@ -25,7 +36,7 @@ class Smtc(QObject):
             self._start()
         except Exception as e:   # no WinRT packages or no media support: the app works without keys
             self.error = e
-            print("Controles de medios de Windows desactivados:", e)
+            print("Controles de medios de Windows desactivados:", explain(e))
 
     def _start(self):
         from winrt.windows.media.playback import MediaPlayer
