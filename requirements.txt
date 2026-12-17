@@ -5,6 +5,11 @@ python-mpv>=1.0.8
 mutagen>=1.47
 dbus-next>=0.2.3
 pycaw>=20240316; sys_platform == "win32"   # volumen del sistema en Windows
+winrt-runtime>=4; sys_platform == "win32"   # teclas de medios en Windows (estos cinco)
+winrt-Windows.Foundation; sys_platform == "win32"
+winrt-Windows.Media; sys_platform == "win32"
+winrt-Windows.Media.Playback; sys_platform == "win32"
+winrt-Windows.Storage.Streams; sys_platform == "win32"
 
 # Servidor para el celular (python -m server)
 fastapi>=0.118

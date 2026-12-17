@@ -39,6 +39,7 @@ def main():
         "--add-data", f"{PROJECT / 'assets'}{os.pathsep}assets",
         "--add-binary", f"{DLL}{os.pathsep}mpv",
         "--collect-submodules", "uvicorn",
+        "--collect-submodules", "winrt",
         "--hidden-import", "tools.install_server",
         "--exclude-module", "pytest",
     ]

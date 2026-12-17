@@ -1,6 +1,5 @@
 import asyncio
 import threading
-from pathlib import Path
 
 from dbus_next import PropertyAccess, Variant
 from dbus_next.aio import MessageBus
@@ -8,12 +7,10 @@ from dbus_next.service import ServiceInterface, dbus_property, method
 
 from PySide6.QtCore import QObject, Signal
 
-from core.covers import album_cover
-from core.paths import cache_dir
+from player.art import cover_path
 
 BUS_NAME = "org.mpris.MediaPlayer2.vostighard"
 OBJECT_PATH = "/org/mpris/MediaPlayer2"
-ART_CACHE = cache_dir()
 
 
 class _Root(ServiceInterface):
@@ -223,12 +220,5 @@ class Mpris(QObject):
         self._call(self.player.set_status, "Stopped")
 
 def _art_url(t):
-    cover = album_cover(t["album_path"])
-    if isinstance(cover, bytes):
-        ART_CACHE.mkdir(parents=True, exist_ok=True)
-        extension = ".png" if cover.startswith(b"\x89PNG") else ".jpg"
-        path = ART_CACHE / f"album-{t['album_id']}{extension}"
-        if not path.exists():
-            path.write_bytes(cover)
-        return path.as_uri()
-    return Path(cover).as_uri() if cover else None
+    path = cover_path(t)
+    return path.as_uri() if path else None

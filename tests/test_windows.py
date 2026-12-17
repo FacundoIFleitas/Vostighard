@@ -86,3 +86,22 @@ def test_the_windows_program_s_self_check(tmp_path):
     done = subprocess.run([sys.executable, str(entry), "check", str(out)], capture_output=True, timeout=120)
     assert done.returncode == 0, out.read_text(encoding="utf-8")
     assert out.read_text(encoding="utf-8").startswith("ok mpv")
+
+
+def test_windows_media_buttons_reach_the_player(tmp_path):
+    from player.smtc import Smtc
+    controls = Smtc()   # without Windows it stays off and says why
+    got = []
+    for name in ("play", "pause", "next", "previous"):
+        getattr(controls, name).connect(lambda name=name: got.append(name))
+    for button in ("PLAY", "PAUSE", "NEXT", "PREVIOUS", "STOP", "FAST_FORWARD"):
+        controls.pressed(button)
+    assert got == ["play", "pause", "next", "previous", "pause"]
+    # on Windows, with media support, this goes to the real controls
+    track = {"id": 1, "title": "Muchacha", "artist": "Almendra", "album": "Almendra",
+             "album_id": 1, "album_path": str(tmp_path)}
+    controls.update_track(track)
+    controls.update_paused(True)
+    controls.stop()
+    if sys.platform != "win32":
+        assert controls.controls is None and controls.error is not None

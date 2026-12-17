@@ -14,10 +14,13 @@ from ui.remote_control import RemoteControl, RemoteServer
 from ui.style import BACKGROUND, LINK, MUTED, TEXT, format_duration
 from ui.widgets import SeekSlider
 
-try:
-    from player.mpris import Mpris
-except ImportError:
-    Mpris = None
+if sys.platform == "win32":
+    from player.smtc import Smtc as Mpris   # Windows' media controls, same signals
+else:
+    try:
+        from player.mpris import Mpris
+    except ImportError:
+        Mpris = None
 
 NOW_PLAYING_COVER = 60
 DEVICE_SETTLE_MS = 1200   # time for the audio server to (re)open the device at the new rate

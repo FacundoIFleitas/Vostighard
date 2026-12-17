@@ -20,6 +20,11 @@ def check(target):
         import server.app  # noqa: F401
         import uvicorn  # noqa: F401
         import ui.window  # noqa: F401
+        if sys.platform == "win32":   # the media controls' modules are in the build
+            import winrt.windows.foundation  # noqa: F401
+            import winrt.windows.media  # noqa: F401
+            import winrt.windows.media.playback  # noqa: F401
+            import winrt.windows.storage.streams  # noqa: F401
         app = QApplication([sys.argv[0]])
         locale.setlocale(locale.LC_NUMERIC, "C")
         engine = mpv.MPV(vid="no", ao="null")

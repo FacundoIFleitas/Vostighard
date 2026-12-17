@@ -6,7 +6,7 @@ Gestor y reproductor de música para escritorio (Linux), pensado para biblioteca
 - **Aleatorio con decaimiento**: cada tema que suena pierde probabilidad de volver a salir, y la recupera de a poco. Así una colección grande no repite siempre lo mismo.
 - **Calidad**: reproduce con mpv, sin cortes entre temas (*gapless*), con modo **Bit-perfect** y un indicador del formato real que llega a la placa de sonido.
 - **Cola** de reproducción con historial, "Reproducir a continuación" y "Agregar a la cola".
-- **Teclas multimedia** del teclado y control desde el escritorio (MPRIS).
+- **Teclas multimedia** del teclado y control desde el escritorio (MPRIS en Linux; en Windows, el panel de medios que aparece junto al volumen).
 - Búsqueda, estadísticas de escucha, ecualizador opcional y copias de seguridad automáticas.
 
 ## Instalación
