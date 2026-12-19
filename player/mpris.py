@@ -201,7 +201,7 @@ class Mpris(QObject):
 
     def _publish_track(self, t):
         meta = {
-            "mpris:trackid": Variant("o", f"/org/vostighard/track/{t['id']}"),
+            "mpris:trackid": Variant("o", f"/org/vostighard/track/{str(t['id']).replace('-', 'lent')}"),
             "mpris:length": Variant("x", int((t["duration"] or 0) * 1_000_000)),
             "xesam:title": Variant("s", t["title"]),
             "xesam:artist": Variant("as", [t["artist"]]),

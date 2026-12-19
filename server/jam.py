@@ -72,6 +72,11 @@ class Jam:
                     self._tracks.remove(track_id)
                 self._tracks.append(track_id)
 
+    def lent(self, track_id):
+        """The track with that id if a guest lent it, or None."""
+        with self.lock:
+            return next((t for t in self._state["lent"] if t["id"] == track_id), None)
+
     def allows(self, key, track_id):
         """A guest only gets the files that are playing, not the whole library."""
         self.state(key)

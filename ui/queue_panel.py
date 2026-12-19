@@ -3,6 +3,7 @@ import html
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QDockWidget, QLabel, QListWidgetItem, QMenu, QVBoxLayout, QWidget
 
+from core.jam_files import is_lent
 from ui.style import LINK, MUTED, ORANGE, TEXT
 from ui.widgets import QueueList, flash_button, float_badge
 
@@ -110,6 +111,8 @@ class QueuePanelMixin:
 
     def _queue_link(self, link):
         kind, _, num = link.partition(":")
+        if int(num) < 0:   # lent by a jam guest: not in the library
+            return
         if kind == "a":
             self._go_to_artist(int(num))
         elif kind == "d":
@@ -141,6 +144,8 @@ class QueuePanelMixin:
         menu.addSeparator()
         a_artist = menu.addAction("Ir al artista")
         a_album = menu.addAction("Ir al álbum")
+        for action in (a_artist, a_album):
+            action.setVisible(not is_lent(t))
         chosen = menu.exec(self.queue_list.viewport().mapToGlobal(pos))
         if chosen is None:
             return

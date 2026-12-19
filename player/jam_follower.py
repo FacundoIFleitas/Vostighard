@@ -9,6 +9,7 @@ import mpv
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from player.jam_client import JamClient, JamError
+from server.covers import thumbnail
 
 POLL_SECONDS = 1.0
 JUMP_LEAD, MAX_LEAD = 0.5, 8.0      # how far ahead of the other PC to load, to have time
@@ -31,6 +32,9 @@ class JamFollower(QObject):
     position = Signal(float, float)
     drift = Signal(object)          # seconds from the other PC; None while getting in step
     notice = Signal(str)
+    sending = Signal(str, int)      # title and percentage of the track being lent
+    sent = Signal(str)
+    not_sent = Signal(str)
     ended = Signal(str)             # it is over, and why ("" if the user left)
 
     # from the network's and mpv's threads, delivered on the GUI thread
@@ -66,6 +70,8 @@ class JamFollower(QObject):
         self.left, self.left_at = None, 0.0   # the track that ended here by itself, and when
         self.cover_wanted = None
         self.stop_event = threading.Event()
+        self.outbox = queue.SimpleQueue()
+        self.sender = None
         self.orders = queue.SimpleQueue()   # for the network thread: (call, done, refused)
 
         self._news.connect(self._follow)
@@ -116,6 +122,7 @@ class JamFollower(QObject):
         self.active = False
         self.stop_event.set()
         self.orders.put(None)
+        self.outbox.put(None)
         self.ticker.stop()
         self._cancel()
         if self.callbacks:
@@ -208,6 +215,37 @@ class JamFollower(QObject):
 
     def take_out(self, entry, done, refused):
         self._order("take_out", entry, done, refused)
+
+    def may_lend(self):
+        return self.latest is not None and self.latest["lending"]
+
+    def lend(self, tracks):
+        """Send tracks of one's own library, one after the other."""
+        for t in tracks:
+            self.outbox.put(dict(t))
+        if self.sender is None:
+            self.sender = threading.Thread(target=self._send, name="jam-lend", daemon=True)
+            self.sender.start()
+
+    def _send(self):
+        while (track := self.outbox.get()) is not None and not self.stop_event.is_set():
+            title, last = track["title"], [-1]
+
+            def progress(fraction):
+                if self.stop_event.is_set():
+                    raise JamError("")
+                percentage = int(fraction * 100)
+                if percentage != last[0]:
+                    last[0] = percentage
+                    self.sending.emit(title, percentage)
+            try:
+                cover = thumbnail("album", {"path": track["album_path"]}, 640)
+                self.client.lend(track["path"], title, track["artist"], track["album"], cover, progress)
+            except JamError as e:
+                if not self.stop_event.is_set():
+                    self.not_sent.emit(str(e))
+            else:
+                self.sent.emit(title)
 
     def may_control(self):
         return self.latest is not None and self.latest["control"]

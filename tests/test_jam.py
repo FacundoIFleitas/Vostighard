@@ -18,7 +18,7 @@ class Desktop:
     def __init__(self, track_id=1, next_id=2):
         self.reply = {"jam": KEY, "track_id": track_id, "next_id": next_id, "position": 3.0, "heard": 3.02,
                       "at": 100.0, "paused": False, "by": None, "queue": [], "people": [],
-                      "control": False}
+                      "control": False, "lending": False, "lent": [], "folder": ""}
         self.calls, self.open, self.orders = 0, True, []
 
     def call(self, name, args=None):

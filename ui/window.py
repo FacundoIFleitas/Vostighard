@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication,
 
 from core import collection as col
 from core import folders as fo
+from core import jam_files
 from core import library_order
 from core import stats
 from core.backup import BACKUP_DIR, backup_file, write_export
@@ -102,6 +103,7 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
                            or guess_root(self.con)
                            or QStandardPaths.writableLocation(QStandardPaths.MusicLocation))
         self.covers = CoverLoader(cover_cache)
+        self.jam_folder = Path(cover_cache).parent / jam_files.FOLDER.name
         self.current_collection = None
         self.back_action = None
         self.table_rows = []

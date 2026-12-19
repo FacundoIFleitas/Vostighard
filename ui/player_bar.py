@@ -6,7 +6,9 @@ from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
+from core import jam_files
 from core.covers import album_cover
+from core.jam import MAX_WAITING
 from player.audio_output import describe, device_formats, file_format, stream_format
 from player import equalizer
 from player.engine import Engine
@@ -57,6 +59,8 @@ class PlayerBarMixin:
         self.np_title.setMinimumWidth(1)
         self.np_sub = QLabel("")
         self.np_sub.setObjectName("np_sub")
+        for label in (self.np_title, self.np_sub):
+            label.setTextFormat(Qt.PlainText)   # names also come from other people's PCs
         self.np_sub.setMinimumWidth(1)
         self.np_format = QLabel("")
         self.np_format.setObjectName("np_format")
@@ -177,6 +181,7 @@ class PlayerBarMixin:
         e.stopped.connect(self._on_stopped)
         e.error.connect(self.np_sub.setText)
         e.gave_up.connect(self._playback_gave_up)
+        e.offered.connect(self._offer_to_jam)
 
         start_volume = int(settings.value("volume", settings.value("volumen", 100)))
         self.volume.setValue(start_volume)
@@ -336,6 +341,22 @@ class PlayerBarMixin:
     def _previous(self):
         self._jam_control("previous") if self.following is not None else self.engine.previous()
 
+    def _offer_to_jam(self, tracks):
+        """Queued while in somebody else's jam: lend them."""
+        f = self.following
+        if f is None:
+            return
+        if not f.may_lend():
+            self.toast.show_text("El dueño de la jam no habilitó sumar temas de otras bibliotecas")
+            return
+        chosen = tracks[:MAX_WAITING]
+        f.lend(chosen)
+        if len(tracks) > len(chosen):
+            text = f"Mando los primeros {len(chosen)}: es el máximo a la vez"
+        else:
+            text = "Mandando «" + tracks[0]["title"] + "» a la jam" if len(tracks) == 1 else f"Mandando {len(tracks)} temas a la jam"
+        self.toast.show_text(text)
+
     def _jam_control(self, action):
         """For everybody in the jam, if its owner lets the guests."""
         if self.following.may_control():
@@ -352,6 +373,8 @@ class PlayerBarMixin:
         f.cover.connect(self._show_jam_cover)
         f.position.connect(self._on_position)
         f.paused.connect(self._show_paused)
+        f.not_sent.connect(self.toast.show_text)
+        f.sent.connect(lambda title: self.toast.show_text(f"«{title}» ya está en la cola de la jam"))
         f.ended.connect(self._on_jam_left)
         if self.mpris is not None:
             f.paused.connect(self.mpris.update_paused)
@@ -468,6 +491,8 @@ class PlayerBarMixin:
         self.remote = RemoteControl(self)
         self.remote.jam_changed.connect(self._on_jam_changed)
         self.remote_server = RemoteServer(self.remote.handle, parent=self)
+        if self.remote_server.listening:   # the only Vostighard open: nobody is using them
+            jam_files.delete_except(self.jam_folder, [])
         self.mpris = Mpris() if Mpris is not None else None
         if self.mpris is None:
             print("Teclas de medios desactivadas: falta 'pip install dbus-next'")

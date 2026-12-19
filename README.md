@@ -199,6 +199,10 @@ El botón **Jam** de la barra de abajo arma una sesión para escuchar con otros 
 - **Permisos**: en la ventana de la jam ves quiénes están, y podés sacar a alguien (también se van de la cola los temas que agregó), dejar que los invitados pausen y cambien de tema, o cerrar la entrada a gente nueva. Quien sacaste puede volver a entrar con el mismo link si no cerrás la entrada.
 - **El link deja de servir** cuando terminás la jam o cerrás Vostighard. Mientras dura, entra cualquiera que lo tenga.
 
+**Entrar desde otro Vostighard.** Si tu amigo también tiene Vostighard, en **Jam → Entrar a la jam de un amigo** pega el link y pone su nombre: suena el archivo original por su propio reproductor, con su volumen, ecualizador y Bit-perfect. No necesita el servidor ni Tailscale. Desde esa ventana busca en la biblioteca del dueño, ve la cola y, si está permitido, pausa y cambia de tema para todos. El botón de pausa de la barra lo silencia solo a él. Lo que estaba escuchando vuelve, en pausa, al salir; si pone música propia, sale de la jam.
+
+**Sumar temas de otra biblioteca.** Con el permiso **Los invitados pueden sumar temas de su biblioteca** (apagado al empezar), quien entró desde Vostighard agrega temas suyos con clic derecho → **Agregar a la cola**, como siempre. El archivo se manda entero y sin tocar a la PC del dueño, y suena cuando le toca. Queda en una carpeta temporal, no entra en la biblioteca ni en las escuchas, y se borra al terminar la jam. Activalo solo con gente de confianza: estás recibiendo archivos de otras personas.
+
 Hace falta el servidor, igual que para el celular, con la conexión **Fácil**; con la Privada, el link solo abre en dispositivos de tu red de Tailscale. Cada persona que escucha usa subida de tu internet, aproximadamente 1 Mbps con un FLAC común. Al adelantar un tema, los invitados tardan unos 2 segundos en acomodarse, y los parlantes Bluetooth agregan su propia demora.
 
 ## Calidad de sonido

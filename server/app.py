@@ -1,10 +1,12 @@
 import secrets
+import shutil
 import sqlite3
 import threading
 import time
 from pathlib import Path
 
 from fastapi import APIRouter, Body, Cookie, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from core import __version__
@@ -20,6 +22,7 @@ from server.covers import CACHE_DIR, thumbnail
 from server.desktop import Desktop, DesktopClosed, DesktopError
 from server.guard import FailedKeys, client_address
 from server.jam import PAGE, Jam, JamOver
+from server.jam_upload import UploadRefused, check_size, receive
 from server.sessions import SessionError, Sessions
 
 MEDIA_TYPES = {
@@ -109,7 +112,9 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
             raise HTTPException(400, str(e))
 
     def original_file(con, track_id):
-        t = col.track(con, track_id)
+        return file_of(col.track(con, track_id))
+
+    def file_of(t):
         if t is None or not Path(t["path"]).is_file():
             raise HTTPException(404, "No se encuentra el archivo")
         path = Path(t["path"])
@@ -331,7 +336,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
             return state
         for private in ("jam", "heard", "at", "next_id"):
             state.pop(private, None)
-        t = state.get("track_id") and col.track(con, state["track_id"])
+        t = state.pop("lent_track", None) or (state.get("track_id") and col.track(con, state["track_id"]))
         return {**state, "track": _track(t) if t else None}
 
     @api.get("/remote", dependencies=[Depends(owner)])
@@ -476,10 +481,11 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         state = jam_call(request, lambda: jam.state(key, guest))
         me = guest and next((p for p in state["people"] if p["token"] == guest), None)
         ids = {i for i in (state["track_id"], state["next_id"], *(q["track_id"] for q in state["queue"])) if i}
-        tracks = {t["id"]: _track(t) for t in tracks_by_ids(con, ids)}
+        tracks = {t["id"]: _track(t) for t in [*tracks_by_ids(con, ids), *state["lent"]]}
         return {"track": tracks.get(state["track_id"]), "next": tracks.get(state["next_id"]),
                 "position": state["heard"], "at": state["at"], "paused": state["paused"],
                 "me": me["name"] if me else None, "by": state["by"], "control": state["control"],
+                "lending": state["lending"],
                 "people": [p["name"] for p in state["people"] if p["here"]],
                 "queue": [{"track": tracks[q["track_id"]], "by": q["by"],
                            "mine": q["entry"] if me and q["person"] == me["id"] else None}
@@ -504,6 +510,34 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         jam_order(request, key, "jam_add", {"token": guest, "track_id": track_id})
         return {"ok": True}
 
+    sending = set()   # guests with an upload under way
+
+    @app.post("/jam/{key}/lend")
+    async def jam_lend(key: str, request: Request, guest=Depends(jam_guest)):
+        """A track of the guest's own library: it goes to the queue when it has arrived whole."""
+        state = await run_in_threadpool(jam_call, request, lambda: jam.state(key, guest))
+        if not state["lending"]:
+            raise HTTPException(400, "En esta jam no se pueden sumar temas de otra biblioteca")
+        if guest in sending:
+            raise HTTPException(400, "Esperá a que termine de llegar el tema anterior")
+        sending.add(guest)
+        path = None
+        try:
+            length = request.headers.get("content-length", "")
+            length = int(length) if length.isdecimal() else None
+            check_size(length, state["folder"])
+            path, names = await receive(request.stream(), length, state["folder"])
+            await run_in_threadpool(jam_order, request, key, "jam_lend", {"token": guest, "path": str(path), **names})
+        except UploadRefused as e:
+            raise HTTPException(400, str(e))
+        except HTTPException:
+            if path is not None:
+                shutil.rmtree(path.parent, ignore_errors=True)
+            raise
+        finally:
+            sending.discard(guest)
+        return {"ok": True}
+
     @app.post("/jam/{key}/take_out")
     def jam_take_out(key: str, request: Request, entry: int = Body(embed=True), guest=Depends(jam_guest)):
         jam_order(request, key, "jam_take_out", {"token": guest, "entry": entry})
@@ -518,14 +552,14 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
     def jam_stream(key: str, track_id: int, request: Request, con=Depends(db)):
         if not jam_call(request, lambda: jam.allows(key, track_id)):
             raise HTTPException(403, "Ese tema no está sonando en la jam")
-        return original_file(con, track_id)
+        return file_of(jam.lent(track_id) or col.track(con, track_id))
 
     @app.get("/jam/{key}/cover/{track_id}")
     def jam_cover(key: str, track_id: int, request: Request, con=Depends(db)):
         if not jam_call(request, lambda: jam.allows(key, track_id)):
             raise HTTPException(403, "Ese tema no está sonando en la jam")
-        t = col.track(con, track_id)
-        data = thumbnail("album", col.album(con, t["album_id"]), 640, cover_cache) if t is not None else None
+        t = jam.lent(track_id) or col.track(con, track_id)
+        data = thumbnail("album", {"path": t["album_path"]}, 640, cover_cache) if t is not None else None
         if data is None:
             raise HTTPException(404, "Sin imagen")
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})

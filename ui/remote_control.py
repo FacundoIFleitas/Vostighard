@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer
 
 from core import collection as col
+from core import jam_files
 from core.jam import JamRoom
 from core.modes import MODES
 from core.sources import tracks_by_ids, tracks_of
@@ -81,6 +82,7 @@ class RemoteControl(QObject):
         super().__init__()
         self.w = window
         self.jam = None   # the running JamRoom
+        self.lent_files = []
         window.engine.keep_queued = lambda t: self.jam_adder(t) is not None
 
     def handle(self, name, args):
@@ -110,6 +112,7 @@ class RemoteControl(QObject):
         return {
             "jam": self.jam.key if self.jam is not None else None,
             "track_id": t["id"] if t is not None else None,
+            "lent_track": dict(t) if t is not None and jam_files.is_lent(t) else None,
             "next_id": upcoming["id"] if upcoming is not None else None,
             "position": e.position_now() if t is not None else 0.0,
             "heard": heard,
@@ -240,8 +243,25 @@ class RemoteControl(QObject):
         if on and self.w.following is not None:
             raise ValueError("Primero salí de la jam en la que estás")
         if bool(on) != (self.jam is not None):
+            if not on:
+                self._forget_lent()
             self.jam = JamRoom() if on else None
             self.jam_changed.emit()
+
+    def _forget_lent(self):
+        """The jam is over: what guests lent goes away, except what is sounding."""
+        order = self.engine.order
+        for track in [t for t in order.queue if jam_files.is_lent(t)]:
+            self.engine.dequeue(track)
+        self.lent_files.clear()
+        playing = order.current
+        jam_files.delete_except(self.w.jam_folder, [playing] if playing is not None and jam_files.is_lent(playing) else [])
+
+    def _lent(self):
+        """Lent tracks that are queued, playing or just played."""
+        order = self.engine.order
+        near = [*order.queue, *order.history[max(0, order.hpos - jam_files.KEPT_HISTORY):]]
+        return list({t["id"]: t for t in near if jam_files.is_lent(t)}.values())
 
     def jam_adder(self, track):
         """Name of the guest who added this queued or playing track, or None."""
@@ -268,7 +288,8 @@ class RemoteControl(QObject):
             return state
         room.seen(present)
         order = self.engine.order
-        return {**state, "control": room.control,
+        return {**state, "control": room.control, "lending": room.lending, "folder": str(self.w.jam_folder),
+                "lent": [dict(t) for t in self._lent()],
                 "people": [{"id": p.id, "name": p.name, "token": p.token, "here": room.is_here(p)}
                            for p in room.people],
                 "by": room.describe(order.current)["by"] if order.current is not None else None,
@@ -289,6 +310,21 @@ class RemoteControl(QObject):
         room.check_adding(person, tracks[0], order.queue)
         room.add(person, tracks[0], [*order.queue, *order.history])
         self.engine.enqueue(tracks)
+
+    def cmd_jam_lend(self, key, token, path, title, artist, album):
+        """A guest's own track, already received by the server in jam_folder."""
+        room, order = self._room(key), self.engine.order
+        person = room.person(token)
+        room.check_lending()
+        track = jam_files.lent_track(path, self.w.jam_folder, title, artist, album)
+        room.check_adding(person, track, order.queue)
+        near = {t["id"] for t in self._lent()}
+        for old in [t for t in self.lent_files if t["id"] not in near]:   # only known ones: others may be arriving
+            jam_files.delete(old)
+            self.lent_files.remove(old)
+        self.lent_files.append(track)
+        room.add(person, track, [*order.queue, *order.history])
+        self.engine.enqueue([track])
 
     def cmd_jam_take_out(self, key, token, entry):
         room = self._room(key)

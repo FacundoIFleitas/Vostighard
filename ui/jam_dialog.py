@@ -114,6 +114,8 @@ class JamDialog(QDialog):
         row = QHBoxLayout()
         row.addWidget(self.answer, 1)
         row.addWidget(self.add)
+        self.lend_hint = _help()
+        lay.addWidget(self.lend_hint)
         lay.addWidget(self.query)
         lay.addWidget(self.results)
         lay.addLayout(row)
@@ -164,6 +166,10 @@ class JamDialog(QDialog):
         self.put_out.clicked.connect(self._put_out)
         self.control = QCheckBox("Los invitados pueden pausar y cambiar de tema")
         self.control.toggled.connect(lambda on: self._set("control", on))
+        self.lending = QCheckBox("Los invitados pueden sumar temas de su biblioteca")
+        self.lending.setToolTip("Los que entran desde Vostighard te mandan el archivo. Queda en una carpeta\n"
+                                "temporal, fuera de tu biblioteca, y se borra al terminar la jam.")
+        self.lending.toggled.connect(lambda on: self._set("lending", on))
         self.open = QCheckBox("Puede entrar gente nueva")
         self.open.toggled.connect(lambda on: self._set("open", on))
         self.end = QPushButton("Terminar la jam")
@@ -172,7 +178,8 @@ class JamDialog(QDialog):
         buttons.addWidget(self.put_out)
         buttons.addStretch(1)
         buttons.addWidget(self.end)
-        for item in (self.qr, row, self.warning, self.people_title, self.people, self.control, self.open, buttons):
+        for item in (self.qr, row, self.warning, self.people_title, self.people, self.control, self.lending, self.open,
+                     buttons):
             lay.addLayout(item) if isinstance(item, QHBoxLayout) else lay.addWidget(item)
 
         lay = QVBoxLayout(self)
@@ -217,6 +224,9 @@ class JamDialog(QDialog):
         follower.notice.connect(self._show_notice)
         follower.paused.connect(lambda _paused: self._refresh_listen())
         follower.ended.connect(self._left)
+        follower.sending.connect(lambda title, done: self.answer.setText(f"Mandando «{title}»: {done} %"))
+        follower.sent.connect(lambda title: self.answer.setText(f"«{title}» ya está en la cola"))
+        follower.not_sent.connect(self.answer.setText)
 
     def _left(self, why):
         self.entering.setText(why)
@@ -231,6 +241,9 @@ class JamDialog(QDialog):
 
     def _show_visit(self, news):
         self.visit_people.setText("Están: " + ", ".join(f"{p} (vos)" if p == news["me"] else p for p in news["people"]))
+        self.lend_hint.setText("También podés sumar temas tuyos: en tu biblioteca, clic derecho → Agregar a la cola."
+                               if news["lending"] else "")
+        self.lend_hint.setVisible(news["lending"])
         self.controls.setVisible(news["control"] and news["track"] is not None)
         self.pause_all.setText("Seguir" if news["paused"] else "Pausar para todos")
         shown = (news["next"] and news["next"]["id"], [(q["track"]["id"], q["by"], q["mine"]) for q in news["queue"]])
@@ -338,6 +351,7 @@ class JamDialog(QDialog):
         if not self.link.text().endswith(room.key):
             self._show_link(room.key)
         self.control.setChecked(room.control)
+        self.lending.setChecked(room.lending)
         self.open.setChecked(room.open)
         self._refresh_people()
 

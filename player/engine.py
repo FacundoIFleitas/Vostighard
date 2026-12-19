@@ -7,6 +7,7 @@ import mpv
 from PySide6.QtCore import QElapsedTimer, QObject, QTimer, Signal
 
 from core import loudness, stats, weights
+from core.jam_files import is_lent
 from core.modes import DecayShuffle
 from player.equalizer import filter_graph
 from player.play_order import PlayOrder
@@ -31,6 +32,7 @@ class Engine(QObject):
     queue_changed = Signal()
     queued = Signal(int)   # how many tracks were just added to the queue
     listened = Signal(object)
+    offered = Signal(list)   # tracks queued while mpv is lent: they are for the jam
 
     # Emitted from mpv's thread, delivered on the GUI thread.
     _file_started = Signal(int)
@@ -214,7 +216,10 @@ class Engine(QObject):
         tracks = list(tracks)
         if not tracks:
             return
-        if self.current is None and self._lent is None:
+        if self._lent is not None:
+            self.offered.emit(tracks)
+            return
+        if self.current is None:
             self.play(tracks[0], tracks)
             return
         self.order.play_next(tracks)
@@ -225,7 +230,10 @@ class Engine(QObject):
         tracks = list(tracks)
         if not tracks:
             return
-        if self.current is None and self._lent is None:
+        if self._lent is not None:
+            self.offered.emit(tracks)
+            return
+        if self.current is None:
             self.play(tracks[0], tracks)
             return
         self.order.enqueue(tracks)
@@ -506,8 +514,9 @@ class Engine(QObject):
             needed = min(MIN_LISTEN_SECONDS, duration * 0.5) if duration else MIN_LISTEN_SECONDS
             listened = self._max_pos - self._offset >= needed
         if listened:
-            stats.record(self.con, t["id"])
-            self.listened.emit(t)
+            if not is_lent(t):
+                stats.record(self.con, t["id"])
+                self.listened.emit(t)
             mode.register(t)
             if self.collection_id is not None and isinstance(mode, DecayShuffle):
                 weights.save(self.con, self.collection_id, mode.weights)

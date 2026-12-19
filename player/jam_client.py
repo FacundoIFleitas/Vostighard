@@ -3,9 +3,12 @@ import http.client
 import json
 import re
 import time
+from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 TIMEOUT = 8
+SEND_TIMEOUT = 30        # for each piece, and for the answer
+CHUNK = 256 * 1024
 MAX_REPLY = 8 * 1024 * 1024
 LOCAL = {"127.0.0.1", "localhost"}
 CLOCKS = 20
@@ -47,9 +50,12 @@ class JamClient:
         self.connection = None
         self.clocks = []
 
-    def _connect(self):
+    def _new_connection(self, timeout):
         kind = http.client.HTTPSConnection if self.scheme == "https" else http.client.HTTPConnection
-        self.connection = kind(self.host, self.port, timeout=TIMEOUT)
+        return kind(self.host, self.port, timeout=timeout)
+
+    def _connect(self):
+        self.connection = self._new_connection(TIMEOUT)
 
     def request(self, method, path, body=None):
         headers = {"Cookie": f"guest={self.token}"} if self.token else {}
@@ -116,6 +122,40 @@ class JamClient:
 
     def control(self, action):
         return self.json("POST", "/control", {"action": action})[1]
+
+    def lend(self, path, title, artist, album, cover, progress):
+        """Send one of this PC's files, untouched. On a connection of its own, for another thread:
+        it can take a while. progress(fraction) may raise to give up."""
+        path = Path(path)
+        head = json.dumps({"title": title, "artist": artist, "album": album, "cover": len(cover or b""),
+                           "format": path.suffix.lstrip(".").lower()}).encode() + b"\n" + (cover or b"")
+        try:
+            file = open(path, "rb")
+        except OSError:
+            raise JamError(f"No encuentro el archivo de «{title}»") from None
+        with file:
+            size = path.stat().st_size
+
+            def chunks():
+                yield head
+                sent = 0
+                while sent < size and (chunk := file.read(min(CHUNK, size - sent))):
+                    yield chunk
+                    sent += len(chunk)
+                    progress(sent / size)
+            connection = self._new_connection(SEND_TIMEOUT)
+            try:
+                connection.request("POST", self.path + "/lend", chunks(), {
+                    "Cookie": f"guest={self.token}", "Content-Length": str(len(head) + size),
+                    "Content-Type": "application/octet-stream"})
+                reply = connection.getresponse()
+                data = reply.read(MAX_REPLY)
+            except (OSError, http.client.HTTPException):
+                raise JamError(f"No se pudo mandar «{title}»") from None
+            finally:
+                connection.close()
+        if reply.status != 200:
+            raise JamError(_detail(data), reply.status)
 
     def cover(self, track_id):
         return self.request("GET", f"/cover/{track_id}")[1]

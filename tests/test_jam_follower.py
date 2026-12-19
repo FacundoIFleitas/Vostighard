@@ -79,7 +79,7 @@ class Host:
             self.actions.append(args["action"])
             return {}
         return {"jam": self.key, "track_id": self.track, "next_id": self.next, "heard": self.second(),
-                "at": time.monotonic(), "paused": self.paused, "by": None, "control": self.control, "queue": list(self.queue),
+                "at": time.monotonic(), "paused": self.paused, "by": None, "control": self.control, "lending": False, "lent": [], "queue": list(self.queue),
                 "people": list(self.people)}
 
     def at(self, second):
@@ -120,7 +120,8 @@ def test_following_a_jam_and_coming_back(window, host):   # noqa: F811
 
     engine.next()                      # its own controls do not touch the jam
     engine.enqueue([engine.tracks[0]])
-    assert window.following is not None and len(engine.order.queue) == 1
+    assert window.following is not None and engine.order.queue == []
+    assert "no habilitó" in window.toast.text()
 
     host.stopped_at, host.paused = host.second(), True
     assert wait_for(lambda: engine.player.pause)

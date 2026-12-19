@@ -26,6 +26,7 @@ class JamRoom:
         self.people = []
         self.control = False   # guests may pause and change tracks
         self.open = True       # new people may enter
+        self.lending = False   # guests with Vostighard may send tracks of their own library
         self.added = []     # (number, track, person); a track is told apart by identity, not by id:
         self.numbers = 0    # the same one can be queued twice by different people
 
@@ -76,6 +77,10 @@ class JamRoom:
         for p in self.people:
             if p.token in tokens:
                 p.seen_at = self.clock()
+
+    def check_lending(self):
+        if not self.lending:
+            raise JamRefused("En esta jam no se pueden sumar temas de otra biblioteca")
 
     def check_adding(self, person, track, queue):
         """Raises JamRefused when this guest cannot add this track now."""
