@@ -479,7 +479,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         tracks = {t["id"]: _track(t) for t in tracks_by_ids(con, ids)}
         return {"track": tracks.get(state["track_id"]), "next": tracks.get(state["next_id"]),
                 "position": state["heard"], "at": state["at"], "paused": state["paused"],
-                "me": me["name"] if me else None, "by": state["by"],
+                "me": me["name"] if me else None, "by": state["by"], "control": state["control"],
                 "people": [p["name"] for p in state["people"] if p["here"]],
                 "queue": [{"track": tracks[q["track_id"]], "by": q["by"],
                            "mine": q["entry"] if me and q["person"] == me["id"] else None}
@@ -507,6 +507,11 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
     @app.post("/jam/{key}/take_out")
     def jam_take_out(key: str, request: Request, entry: int = Body(embed=True), guest=Depends(jam_guest)):
         jam_order(request, key, "jam_take_out", {"token": guest, "entry": entry})
+        return {"ok": True}
+
+    @app.post("/jam/{key}/control")
+    def jam_control(key: str, request: Request, action: str = Body(embed=True, max_length=20), guest=Depends(jam_guest)):
+        jam_order(request, key, "jam_control", {"token": guest, "action": action})
         return {"ok": True}
 
     @app.get("/jam/{key}/tracks/{track_id}", dependencies=[Depends(jam_guest)])

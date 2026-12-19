@@ -3,7 +3,7 @@ the GUI thread as if the user had clicked: the window, the queue panel and the s
 stay in step."""
 import time
 
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer
 
 from core import collection as col
@@ -75,10 +75,13 @@ class RemoteServer(QObject):
 
 
 class RemoteControl(QObject):
+    jam_changed = Signal()   # it started or ended, or somebody entered or was taken out
+
     def __init__(self, window):
         super().__init__()
         self.w = window
         self.jam = None   # the running JamRoom
+        window.engine.keep_queued = lambda t: self.jam_adder(t) is not None
 
     def handle(self, name, args):
         command = getattr(self, f"cmd_{name}", None)
@@ -234,7 +237,21 @@ class RemoteControl(QObject):
 
     def cmd_jam(self, on):
         """Start a jam (a running one keeps its key) or end it."""
-        self.jam = (self.jam or JamRoom()) if on else None
+        if bool(on) != (self.jam is not None):
+            self.jam = JamRoom() if on else None
+            self.jam_changed.emit()
+
+    def jam_adder(self, track):
+        """Name of the guest who added this queued or playing track, or None."""
+        person = self.jam.adder(track) if self.jam is not None else None
+        return person and person.name
+
+    def put_out_of_jam(self, number):
+        """The person and what they had waiting in the queue."""
+        for track in self.jam.put_out(number):
+            if any(t is track for t in self.engine.order.queue):
+                self.engine.dequeue(track)
+        self.jam_changed.emit()
 
     def _room(self, key):
         if self.jam is None or self.jam.key != key:
@@ -249,7 +266,7 @@ class RemoteControl(QObject):
             return state
         room.seen(present)
         order = self.engine.order
-        return {**state,
+        return {**state, "control": room.control,
                 "people": [{"id": p.id, "name": p.name, "token": p.token, "here": room.is_here(p)}
                            for p in room.people],
                 "by": room.describe(order.current)["by"] if order.current is not None else None,
@@ -257,6 +274,8 @@ class RemoteControl(QObject):
 
     def cmd_jam_join(self, key, name):
         person = self._room(key).join(name)
+        self.w.toast.show_text(f"{person.name} entró a la jam")
+        self.jam_changed.emit()
         return {"token": person.token, "name": person.name}
 
     def cmd_jam_add(self, key, token, track_id):
@@ -275,6 +294,14 @@ class RemoteControl(QObject):
         if not any(t is track for t in self.engine.order.queue):
             raise ValueError("Ese tema ya no está en la cola")
         self.engine.dequeue(track)
+
+    def cmd_jam_control(self, key, token, action):
+        self._room(key).check_control(token)
+        actions = {"pause": self.engine.pause, "resume": self.engine.resume,
+                   "next": self.engine.next, "previous": self.engine.previous}
+        if action not in actions:
+            raise ValueError("Orden desconocida")
+        actions[action]()
 
     def cmd_collections_changed(self, id=None):
         """The phone edited a collection: show it here too."""

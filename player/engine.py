@@ -57,6 +57,7 @@ class Engine(QObject):
         self.fade = True            # soften pausing and resuming
         self._volume = 100          # the volume asked for; a fade moves mpv's around it
         self._fade_from = self._fade_to = 0.0
+        self.keep_queued = lambda track: False   # what stays queued when something else starts playing
         self._fade_seconds = 0.0
         self._fade_done = None
         self._pausing = False
@@ -116,7 +117,7 @@ class Engine(QObject):
         self.collection_id = collection_id
         self._failures = 0
         self._tried = []   # since the last track that played
-        first = self.order.start(tracks, track, self._saved_weights())
+        first = self._start_order(tracks, track)
         self._load(first)
 
     def restore(self, track, tracks, collection_id, position):
@@ -124,8 +125,14 @@ class Engine(QObject):
         self.collection_id = collection_id
         self._failures = 0
         self._tried = []   # since the last track that played
-        self.order.start(tracks, track, self._saved_weights())
+        self._start_order(tracks, track)
         self._load(track, start=position, paused=True)
+
+    def _start_order(self, tracks, track):
+        kept = [t for t in self.order.queue if self.keep_queued(t)]
+        first = self.order.start(tracks, track, self._saved_weights())
+        self.order.enqueue(kept)
+        return first
 
     def position_now(self):
         return self.player.time_pos or 0.0

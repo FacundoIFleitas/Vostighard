@@ -1104,3 +1104,50 @@ def test_jam_guests_share_the_desktops_queue(window):
             handle("jam_add", {**wrong, "track_id": track_id})
     handle("jam", {"on": False})
     assert "people" not in handle("jam_state", {})
+
+
+def test_the_host_runs_the_jam_from_its_window(window, monkeypatch):
+    from ui import jam_dialog
+    monkeypatch.setattr(jam_dialog.devices, "tailscale_url", lambda: "https://pc.red.ts.net")
+    monkeypatch.setattr(jam_dialog.publish, "status", lambda: "easy")
+    monkeypatch.setattr(jam_dialog, "server_running", lambda: False)
+    handle = window.remote.handle
+    window.btn_jam.click()
+    dialog = window.jam_dialog
+    assert not window.btn_jam.isChecked() and dialog.intro.isVisible()
+    dialog.start.click()
+    assert window.remote.jam is None and "servidor" in dialog.problem.text()
+    monkeypatch.setattr(jam_dialog, "server_running", lambda: True)
+    dialog.start.click()
+    key = window.remote.jam.key
+    assert window.btn_jam.isChecked() and dialog.running.isVisible()
+    assert dialog.link.text() == f"https://pc.red.ts.net/jam/{key}"
+
+    window._play_collection(window.cid)
+    engine = window.engine
+    ana = handle("jam_join", {"key": key, "name": "Ana"})["token"]
+    assert dialog.people.count() == 1
+    with pytest.raises(ValueError, match="maneja"):
+        handle("jam_control", {"key": key, "token": ana, "action": "pause"})
+    dialog.control.setChecked(True)
+    handle("jam_control", {"key": key, "token": ana, "action": "pause"})
+    assert engine.is_paused()
+    handle("jam_control", {"key": key, "token": ana, "action": "resume"})
+
+    mine, hers = engine.order.tracks[0], engine.order.tracks[1]
+    handle("jam_add", {"key": key, "token": ana, "track_id": hers["id"]})
+    engine.enqueue([mine])
+    window._play_collection(window.cid)   # the host's own queue goes, the guests' stays
+    assert [t["id"] for t in engine.order.queue] == [hers["id"]]
+    assert engine.order.peek()["id"] == hers["id"]
+    dialog.people.setCurrentRow(0)
+    dialog.put_out.click()
+    assert engine.order.queue == [] and dialog.people.count() == 0
+    dialog.open.setChecked(False)
+    with pytest.raises(ValueError, match="gente nueva"):
+        handle("jam_join", {"key": key, "name": "Beto"})
+    dialog.end.click()
+    assert window.remote.jam is None and not window.btn_jam.isChecked() and dialog.intro.isVisible()
+    engine.enqueue([mine])
+    window._play_collection(window.cid)
+    assert engine.order.queue == []   # without a jam, as always

@@ -41,6 +41,7 @@ QListWidget::item:hover {{ background: #26262D; }}
 QListWidget::item:selected {{ background: #3A2A1A; color: {ORANGE}; }}
 QPushButton {{ background: #26262D; color: #E6E1D8; border: none; padding: 8px 12px; border-radius: 4px; }}
 QPushButton:hover {{ background: #3A2A1A; color: {ORANGE}; }}
+QPushButton:disabled {{ color: #5E5A54; }}
 QTableWidget {{ background: transparent; color: #E6E1D8; border: none; gridline-color: transparent;
                alternate-background-color: #1A1A1F; selection-background-color: #3A2A1A;
                selection-color: {ORANGE}; }}

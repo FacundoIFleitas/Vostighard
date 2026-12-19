@@ -17,7 +17,8 @@ class Desktop:
 
     def __init__(self, track_id=1, next_id=2):
         self.reply = {"jam": KEY, "track_id": track_id, "next_id": next_id, "position": 3.0, "heard": 3.02,
-                      "at": 100.0, "paused": False, "by": None, "queue": [], "people": []}
+                      "at": 100.0, "paused": False, "by": None, "queue": [], "people": [],
+                      "control": False}
         self.calls, self.open, self.orders = 0, True, []
 
     def call(self, name, args=None):
@@ -222,3 +223,29 @@ def test_a_guest_cannot_fill_the_queue_or_touch_others():
     with pytest.raises(JamRefused):
         room.own_track(beto, entry)
     assert room.adder({"id": 0}) is None   # the same track queued by the host is not Ana's
+
+
+def test_a_closed_door_and_somebody_taken_out():
+    room = JamRoom()
+    ana = room.join("Ana")
+    track = {"id": 1}
+    room.add(ana, track, [])
+    with pytest.raises(JamRefused, match="maneja"):
+        room.check_control(ana.token)
+    room.control = True
+    room.check_control(ana.token)
+    room.open = False
+    with pytest.raises(JamRefused, match="gente nueva"):
+        room.join("Beto")
+    assert room.put_out(ana.id) == [track]
+    with pytest.raises(JamRefused, match="primero"):
+        room.person(ana.token)
+
+
+def test_controls_need_to_be_in(jam):
+    client, desktop, *_ = jam
+    url = f"/jam/{KEY}/control"
+    assert client.post(url, json={"action": "next"}).status_code == 401
+    client.post(f"/jam/{KEY}/join", json={"name": "Ana"})
+    assert client.post(url, json={"action": "next"}).status_code == 200
+    assert desktop.orders[-1] == ("jam_control", {"key": KEY, "token": "ficha-1", "action": "next"})

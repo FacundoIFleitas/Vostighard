@@ -21,13 +21,18 @@
           background: #1E1E23; color: inherit; font: inherit; }
   input:focus-visible { outline: 2px solid #D9822B; outline-offset: 1px; }
   form button { margin-top: 10px; }
+  .quiet { background: #2A2A31; color: #E8E4DC; font-weight: 500; }
+  #controls { display: flex; gap: 8px; margin-bottom: 18px; }
+  #controls button { margin: 0; padding: 11px 6px; }
+  #leave { margin: 0 0 18px; }
   #room { margin-top: 26px; text-align: left; }
   #room input { margin-top: 0; }
   h2 { margin: 24px 0 6px; font-size: .95rem; color: #D9822B; }
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid #26262C; }
   li > div { flex: 1; min-width: 0; }
-  li p, #notice { font-size: .85rem; }
+  li p, #notice, #hint { font-size: .85rem; }
+  #hint { margin-top: 10px; }
   li b { font-weight: 500; overflow-wrap: anywhere; }
   li button { flex: none; width: auto; margin: 0; padding: 9px 13px; font-size: .85rem;
               background: #2A2A31; color: #E8E4DC; }
@@ -44,12 +49,20 @@
   <p id="by"></p>
   <form id="door">
     <input id="name" maxlength="30" placeholder="Tu nombre" aria-label="Tu nombre" autocomplete="nickname" required>
-    <button>Entrar a la jam</button>
+    <button value="listen">Entrar y escuchar</button>
+    <button value="add" class="quiet">Entrar sin sonido</button>
+    <p id="hint">Sin sonido es para quien está al lado de la PC: solo agrega temas.</p>
   </form>
-  <button id="enter" hidden>Volver a escuchar</button>
+  <button id="enter" hidden>Escuchar acá</button>
   <p id="status" role="status"></p>
   <p id="details"></p>
   <section id="room" hidden>
+    <button id="leave" class="quiet" hidden>Dejar de escuchar acá</button>
+    <div id="controls" hidden>
+      <button class="quiet" data-action="previous">Anterior</button>
+      <button class="quiet" id="toggle">Pausa</button>
+      <button class="quiet" data-action="next">Siguiente</button>
+    </div>
     <input id="query" type="search" maxlength="200" placeholder="Buscar un tema para agregar" aria-label="Buscar un tema para agregar" autocomplete="off">
     <p id="notice" role="status"></p>
     <ul id="results"></ul>
@@ -303,9 +316,13 @@ function showRoom(news, asked) {
   $("door").hidden = inside;
   $("room").hidden = !inside;
   $("enter").hidden = !inside || joined;
+  $("leave").hidden = !joined;
+  $("controls").hidden = !news.control || !news.track;
+  $("toggle").textContent = news.paused ? "Seguir" : "Pausa";
+  $("toggle").dataset.action = news.paused ? "resume" : "pause";
   $("by").textContent = news.by ? `Lo agregó ${news.by}` : "";
   if (!inside) {
-    if (joined) { joined = false; cancel(); player.pause(); say("Volvé a entrar a la jam"); }
+    if (joined) { joined = false; cancel(); player.pause(); say("Ya no estás en la jam"); }
     return;
   }
   $("count").textContent = news.people.length === 1 ? "1 persona en la jam" : `${news.people.length} personas en la jam`;
@@ -346,24 +363,44 @@ $("query").addEventListener("input", () => {
 
 $("door").addEventListener("submit", async event => {
   event.preventDefault();
-  const button = event.target.querySelector("button");
-  button.disabled = true;
+  const buttons = event.target.querySelectorAll("button"), aloud = !event.submitter || event.submitter.value !== "add";
+  buttons.forEach(b => { b.disabled = true; });
   try {
     const { name } = await post("/join", { name: $("name").value });
     try { localStorage.setItem("jam-name", name); } catch { /* private browsing */ }
     enteredAt = here();
     $("door").hidden = true;
-    listen();
+    say("");
+    if (aloud) listen();
     refresh();
   } catch (e) { say(why(e)); }
-  button.disabled = false;
+  buttons.forEach(b => { b.disabled = false; });
 });
 try { $("name").value = localStorage.getItem("jam-name") || ""; } catch { /* private browsing */ }
 
+$("controls").addEventListener("click", async event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  button.disabled = true;
+  try { await post("/control", { action: button.dataset.action }); note(""); refresh(); }
+  catch (e) { note(why(e)); }
+  button.disabled = false;
+});
+
+$("leave").addEventListener("click", () => {
+  joined = false;
+  cancel();
+  player.pause();
+  $("details").textContent = "";
+  $("leave").hidden = true;
+  $("enter").hidden = false;
+  say("");
+});
 $("enter").addEventListener("click", listen);
 function listen() {
   joined = true;
   $("enter").hidden = true;
+  $("leave").hidden = false;
   say("Sincronizando…");
   if (!state || !state.track) { say(""); return; }
   load(player, state.track);

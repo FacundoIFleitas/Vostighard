@@ -24,6 +24,8 @@ class JamRoom:
         self.clock = clock
         self.key = secrets.token_urlsafe(16)
         self.people = []
+        self.control = False   # guests may pause and change tracks
+        self.open = True       # new people may enter
         self.added = []     # (number, track, person); a track is told apart by identity, not by id:
         self.numbers = 0    # the same one can be queued twice by different people
 
@@ -35,6 +37,8 @@ class JamRoom:
         return self.clock() - person.seen_at < HERE_SECONDS
 
     def join(self, name):
+        if not self.open:
+            raise JamRefused("La jam está cerrada para gente nueva")
         name = " ".join("".join(c if c.isprintable() else " " for c in str(name)).split())[:MAX_NAME].strip()
         if not name:
             raise JamRefused("Poné tu nombre")
@@ -56,6 +60,17 @@ class JamRoom:
         if found is None:
             raise JamRefused("Entrá a la jam primero")
         return found
+
+    def put_out(self, number):
+        """Take a person out. Returns the tracks they had added."""
+        tracks = [a[1] for a in self.added if a[2].id == number]
+        self.people = [p for p in self.people if p.id != number]
+        return tracks
+
+    def check_control(self, token):
+        self.person(token)
+        if not self.control:
+            raise JamRefused("Solo quien armó la jam maneja la música")
 
     def seen(self, tokens):
         for p in self.people:

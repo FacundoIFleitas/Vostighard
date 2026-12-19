@@ -190,6 +190,17 @@ keyPassword=<la contraseña>
 
 Guardá una copia de la clave y de la contraseña en otro lado: una actualización firmada con otra clave no se instala encima de la app vieja. Con eso, `.venv/bin/python -m tools.build_apk` deja `dist/vostighard-android-<versión>.apk`, listo para subir a Releases.
 
+## Jam: escuchar con amigos
+
+El botón **Jam** de la barra de abajo arma una sesión para escuchar con otros lo que suena en tu PC, todos en el mismo segundo. **Empezar una jam** muestra un link y un código QR: quien lo abre pone su nombre y entra desde el navegador (Chrome en la PC o en Android), sin instalar nada. Escuchan el archivo original, sin recomprimir. No hay botón de descarga.
+
+- **Agregar temas**: los invitados buscan en tu biblioteca y agregan a la cola de Vostighard (hasta 20 cada uno a la vez). En la cola se ve quién agregó cada tema, y cada uno puede sacar los suyos. Si ponés otro disco, esos temas siguen en la cola.
+- **En la misma casa**, que suene solo la PC: los demás eligen **Entrar sin sonido** y usan el celular para agregar temas.
+- **Permisos**: en la ventana de la jam ves quiénes están, y podés sacar a alguien (también se van de la cola los temas que agregó), dejar que los invitados pausen y cambien de tema, o cerrar la entrada a gente nueva. Quien sacaste puede volver a entrar con el mismo link si no cerrás la entrada.
+- **El link deja de servir** cuando terminás la jam o cerrás Vostighard. Mientras dura, entra cualquiera que lo tenga.
+
+Hace falta el servidor, igual que para el celular, con la conexión **Fácil**; con la Privada, el link solo abre en dispositivos de tu red de Tailscale. Cada persona que escucha usa subida de tu internet, aproximadamente 1 Mbps con un FLAC común. Al adelantar un tema, los invitados tardan unos 2 segundos en acomodarse, y los parlantes Bluetooth agregan su propia demora.
+
 ## Calidad de sonido
 
 - **Gapless**: los discos en vivo o conceptuales suenan sin cortes entre temas.

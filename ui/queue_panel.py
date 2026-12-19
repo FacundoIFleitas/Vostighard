@@ -71,6 +71,7 @@ class QueuePanelMixin:
 
     def _queue_row_widget(self, t, state):
         title_color = ORANGE if state == "current" else MUTED if state == "past" else TEXT
+        adder = self.remote.jam_adder(t) if state in ("queued", "current") else None
         w = QWidget()
         w.setContextMenuPolicy(Qt.NoContextMenu)  # let the right click reach the list
         lay = QVBoxLayout(w)
@@ -88,7 +89,9 @@ class QueuePanelMixin:
             f'{html.escape(t["artist"])}</a>'
             f' <span style="color:#6E6A62">·</span> '
             f'<a href="d:{t["album_id"]}" style="color:{MUTED}; text-decoration:none">'
-            f'{html.escape(t["album"])}</a>')
+            f'{html.escape(t["album"])}</a>'
+            + (f' <span style="color:#6E6A62">·</span> <span style="color:{ORANGE}">{html.escape(adder)}</span>'
+               if adder else ""))
         sub.setStyleSheet("font-size: 11px;")
         sub.setTextFormat(Qt.RichText)
         sub.setMinimumWidth(1)

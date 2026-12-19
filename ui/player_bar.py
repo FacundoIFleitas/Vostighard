@@ -10,6 +10,7 @@ from player import equalizer
 from player.engine import Engine
 from ui.equalizer_dialog import EqualizerDialog
 from ui.icons import icon
+from ui.jam_dialog import JamDialog
 from ui.remote_control import RemoteControl, RemoteServer
 from ui.style import BACKGROUND, LINK, MUTED, TEXT, format_duration
 from ui.widgets import SeekSlider
@@ -143,8 +144,16 @@ class PlayerBarMixin:
         self.btn_queue.setObjectName("ctl")
         self.btn_queue.setCheckable(True)
         self.btn_queue.setFocusPolicy(Qt.NoFocus)
+        self.btn_jam = QPushButton("Jam")
+        self.btn_jam.setObjectName("ctl")
+        self.btn_jam.setCheckable(True)
+        self.btn_jam.setFocusPolicy(Qt.NoFocus)
+        self.btn_jam.setToolTip("Escuchar con amigos")
+        self.btn_jam.clicked.connect(self._open_jam)
+        self.jam_dialog = None
         mode_row = QHBoxLayout()
         mode_row.addWidget(self.mode_combo, 1)
+        mode_row.addWidget(self.btn_jam)
         mode_row.addWidget(self.btn_queue)
         right = QVBoxLayout()
         right.addLayout(mode_row)
@@ -294,6 +303,18 @@ class PlayerBarMixin:
         self.eq_dialog.raise_()
         self.eq_dialog.activateWindow()
 
+    def _on_jam_changed(self):
+        self.btn_jam.setChecked(self.remote.jam is not None)
+        self._refresh_queue()
+
+    def _open_jam(self):
+        self.btn_jam.setChecked(self.remote.jam is not None)   # the button shows state; clicking only opens
+        if self.jam_dialog is None:
+            self.jam_dialog = JamDialog(self)
+        self.jam_dialog.show()
+        self.jam_dialog.raise_()
+        self.jam_dialog.activateWindow()
+
     def _on_equalizer_changed(self, enabled, gains):
         self.eq_enabled, self.eq_gains = enabled, tuple(gains)
         settings = QSettings("Vostighard", "Vostighard")
@@ -345,6 +366,7 @@ class PlayerBarMixin:
         QShortcut(QKeySequence(Qt.Key_Space), self, activated=lambda: self.engine.toggle_pause())
 
         self.remote = RemoteControl(self)
+        self.remote.jam_changed.connect(self._on_jam_changed)
         self.remote_server = RemoteServer(self.remote.handle, parent=self)
         self.mpris = Mpris() if Mpris is not None else None
         if self.mpris is None:
