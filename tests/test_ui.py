@@ -1054,3 +1054,20 @@ def test_missing_files_offer_to_update_the_library(window, monkeypatch):
     assert wait_for(lambda: asked, timeout=10)
     assert 1 <= asked[0] <= len(tracks)
     assert synced and "No encuentro" in window.np_sub.text()
+
+
+def test_a_jam_lives_in_the_desktop_and_keeps_its_key(window):
+    handle = window.remote.handle
+    assert handle("state", {})["jam"] is None
+    key = handle("jam", {"on": True})["jam"]
+    assert len(key) >= 20 and handle("jam", {"on": True})["jam"] == key
+    window._play_collection(window.cid)
+    assert wait_for(lambda: handle("state", {})["heard"])
+    state = handle("state", {})
+    assert state["next_id"] == window.engine.order.peek()["id"]
+    before = state["at"] - state["heard"]
+    wait(0.5)
+    state = handle("state", {})
+    assert abs(state["at"] - state["heard"] - before) < 0.3   # position and clock move together
+    assert handle("jam", {"on": False})["jam"] is None
+    assert handle("jam", {"on": True})["jam"] != key

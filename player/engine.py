@@ -1,6 +1,7 @@
 import locale
 import os
 import sys
+import time
 
 import mpv
 from PySide6.QtCore import QElapsedTimer, QObject, QTimer, Signal
@@ -128,6 +129,15 @@ class Engine(QObject):
 
     def position_now(self):
         return self.player.time_pos or 0.0
+
+    def heard_now(self):
+        """(position, instant): the second coming out of the speakers and the monotonic clock
+        at that moment. audio-pts discounts what is still in the device's buffer. The position
+        is None while nobody knows it (loading, or halfway through a seek)."""
+        position = self.player.audio_pts
+        if position is None:
+            position = self.player.time_pos
+        return None if position is None else max(0.0, position), time.monotonic()
 
     def next(self):
         if self.order.mode is None and not self.order.queue:

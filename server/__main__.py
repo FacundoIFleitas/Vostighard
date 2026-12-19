@@ -4,6 +4,7 @@
   python -m server pair "Celular"  pair a device: shows a QR code for the app (--guest: only listens)
   python -m server devices         list paired devices
   python -m server revoke N        unpair device number N
+  python -m server jam             start a jam on the open desktop app and show its link (--stop: end it)
 """
 import argparse
 import sys
@@ -38,6 +39,21 @@ def log_to_file():
         sys.stderr = sys.stderr or log
 
 
+def start_or_stop_jam(on):
+    from player import remote
+    try:
+        key = remote.call("jam", {"on": on})["jam"]
+    except (remote.Closed, remote.Refused):
+        sys.exit("Abrí Vostighard (si ya está abierto, cerralo y volvé a abrirlo para que tome esta versión).")
+    if not on:
+        print("La jam terminó: el link ya no sirve.")
+        return
+    url = devices.tailscale_url()
+    print(f"En esta PC: http://127.0.0.1:{PORT}/jam/{key}")
+    if url is not None:
+        print(f"Para invitar: {url}/jam/{key}")
+
+
 def main():
     log_to_file()
     parser = argparse.ArgumentParser(prog="python -m server", description="Servidor de Vostighard para el celular")
@@ -50,12 +66,18 @@ def main():
     sub.add_parser("devices", help="dispositivos vinculados")
     revoke = sub.add_parser("revoke", help="desvincular un dispositivo")
     revoke.add_argument("id", type=int)
+    jam = sub.add_parser("jam", help="empezar una jam con lo que suena en Vostighard")
+    jam.add_argument("--stop", action="store_true", help="terminarla")
     args = parser.parse_args()
 
     if args.command is None:
         import uvicorn
         from server.app import create_app
         uvicorn.run(create_app(database_path()), host="127.0.0.1", port=args.port, log_level="warning")
+        return
+
+    if args.command == "jam":
+        start_or_stop_jam(not args.stop)
         return
 
     con = connect(database_path())

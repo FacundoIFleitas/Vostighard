@@ -1,6 +1,9 @@
 """Commands from the phone (through the server and the local channel, player/remote.py), run on
 the GUI thread as if the user had clicked: the window, the queue panel and the saved settings
 stay in step."""
+import secrets
+import time
+
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtNetwork import QLocalServer
 
@@ -74,6 +77,7 @@ class RemoteControl(QObject):
     def __init__(self, window):
         super().__init__()
         self.w = window
+        self.jam = None   # the running jam's key
 
     def handle(self, name, args):
         command = getattr(self, f"cmd_{name}", None)
@@ -101,15 +105,21 @@ class RemoteControl(QObject):
     def state(self):
         e = self.engine
         t = e.current
+        upcoming = e.order.peek() if t is not None else None
+        heard, at = e.heard_now() if t is not None else (None, time.monotonic())
         return {
+            "jam": self.jam,
             "track_id": t["id"] if t is not None else None,
+            "next_id": upcoming["id"] if upcoming is not None else None,
             "position": e.position_now() if t is not None else 0.0,
+            "heard": heard,
+            "at": at,
             "duration": (t["duration"] or 0.0) if t is not None else 0.0,
             "paused": t is None or e.is_paused(),
             "mode": e.order.mode_name,
             "collection_id": e.collection_id,
             "queued": len(e.order.queue),
-            "has_next": t is not None and e.order.peek() is not None,
+            "has_next": upcoming is not None,
             "bit_perfect": self.bit_perfect(),
             "volume": system_volume.get() if self.bit_perfect() else self.w.volume.value(),
         }
@@ -224,6 +234,10 @@ class RemoteControl(QObject):
 
     def cmd_bit_perfect(self, on):
         self.w.btn_bit_perfect.setChecked(bool(on))
+
+    def cmd_jam(self, on):
+        """Start a jam (a running one keeps its key) or end it."""
+        self.jam = (self.jam or secrets.token_urlsafe(16)) if on else None
 
     def cmd_collections_changed(self, id=None):
         """The phone edited a collection: show it here too."""

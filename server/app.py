@@ -1,8 +1,10 @@
+import secrets
 import sqlite3
+import time
 from pathlib import Path
 
 from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from core import __version__
 from core import collection as col
@@ -16,6 +18,7 @@ from server import API_VERSION, devices
 from server.covers import CACHE_DIR, thumbnail
 from server.desktop import Desktop, DesktopClosed, DesktopError
 from server.guard import FailedKeys, client_address
+from server.jam import PAGE, Jam, JamOver
 from server.sessions import SessionError, Sessions
 
 MEDIA_TYPES = {
@@ -84,6 +87,8 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
     app = FastAPI(title="Vostighard", docs_url=None, redoc_url=None, openapi_url=None)
     sessions = Sessions()
     desktop = desktop or Desktop()
+    jam = Jam(desktop)
+    failed_jams = FailedKeys()   # apart: an old link must not lock out the phones of that house
 
     def playing(con, call):
         """Run a session call; 404 if the device has no session (e.g. the server restarted)."""
@@ -97,6 +102,13 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
             raise HTTPException(404, "No hay nada sonando")
         except SessionError as e:
             raise HTTPException(400, str(e))
+
+    def original_file(con, track_id):
+        t = col.track(con, track_id)
+        if t is None or not Path(t["path"]).is_file():
+            raise HTTPException(404, "No se encuentra el archivo")
+        path = Path(t["path"])
+        return FileResponse(path, media_type=MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"))
 
     @app.get("/api/v1/info")
     def info():
@@ -249,11 +261,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
     @api.get("/tracks/{track_id}/stream")
     def stream(track_id: int, con=Depends(db)):
         """The original file, untouched; Range requests let the app seek."""
-        t = col.track(con, track_id)
-        if t is None or not Path(t["path"]).is_file():
-            raise HTTPException(404, "No se encuentra el archivo")
-        path = Path(t["path"])
-        return FileResponse(path, media_type=MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"))
+        return original_file(con, track_id)
 
     @api.post("/session")
     def start(kind: str = Body(), id: int = Body(), mode: str = Body("decay"), track_id: int | None = Body(None),
@@ -316,6 +324,8 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
             raise HTTPException(400, str(e))
         if "rows" in state:
             return state
+        for private in ("jam", "heard", "at", "next_id"):
+            state.pop(private, None)
         t = state.get("track_id") and col.track(con, state["track_id"])
         return {**state, "track": _track(t) if t else None}
 
@@ -412,6 +422,58 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         return {"session": {**state, "current": _playable(con, state["current"]),
                             "next": state["next"] and _playable(con, state["next"])},
                 "position": snap["position"], "playing": not snap["paused"], "source": source}
+
+    # ----- jam: guests with the link, in a browser -----
+
+    def jam_call(request, call):
+        address = client_address(request)
+        if failed_jams.blocked(address):
+            raise HTTPException(429, "Demasiados intentos: probá más tarde")
+        try:
+            return call()
+        except JamOver:
+            failed_jams.failed(address)
+            raise HTTPException(404, "La jam terminó")
+        except (DesktopClosed, DesktopError):
+            raise HTTPException(503, "La PC de la jam no responde")
+
+    @app.get("/jam/{key}", response_class=HTMLResponse)
+    def jam_page(key: str):
+        """The same page for any key: it finds out by itself whether the jam is on."""
+        nonce = secrets.token_urlsafe(16)
+        return HTMLResponse(PAGE.read_text(encoding="utf-8").replace("{{nonce}}", nonce), headers={
+            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex",
+            "Content-Security-Policy": f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+                                       "img-src 'self'; media-src 'self'; connect-src 'self'; "
+                                       "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
+
+    @app.get("/jam/{key}/clock")
+    async def jam_clock():
+        """Nothing else here: the quicker the answer, the better a guest knows this clock."""
+        return {"now": time.monotonic()}
+
+    @app.get("/jam/{key}/state")
+    def jam_state(key: str, request: Request, con=Depends(db)):
+        state = jam_call(request, lambda: jam.state(key))
+        tracks = {t["id"]: _track(t) for t in tracks_by_ids(con, [i for i in (state["track_id"], state["next_id"]) if i])}
+        return {"track": tracks.get(state["track_id"]), "next": tracks.get(state["next_id"]),
+                "position": state["heard"], "at": state["at"], "paused": state["paused"]}
+
+    @app.get("/jam/{key}/tracks/{track_id}")
+    def jam_stream(key: str, track_id: int, request: Request, con=Depends(db)):
+        if not jam_call(request, lambda: jam.allows(key, track_id)):
+            raise HTTPException(403, "Ese tema no está sonando en la jam")
+        return original_file(con, track_id)
+
+    @app.get("/jam/{key}/cover/{track_id}")
+    def jam_cover(key: str, track_id: int, request: Request, con=Depends(db)):
+        if not jam_call(request, lambda: jam.allows(key, track_id)):
+            raise HTTPException(403, "Ese tema no está sonando en la jam")
+        t = col.track(con, track_id)
+        data = thumbnail("album", col.album(con, t["album_id"]), 640, cover_cache) if t is not None else None
+        if data is None:
+            raise HTTPException(404, "Sin imagen")
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
     app.include_router(api)
     return app
