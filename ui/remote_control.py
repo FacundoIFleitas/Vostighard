@@ -1,18 +1,19 @@
 """Commands from the phone (through the server and the local channel, player/remote.py), run on
 the GUI thread as if the user had clicked: the window, the queue panel and the saved settings
 stay in step."""
-import secrets
 import time
 
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtNetwork import QLocalServer
 
 from core import collection as col
+from core.jam import JamRoom
 from core.modes import MODES
 from core.sources import tracks_by_ids, tracks_of
 from player import remote, system_volume
 
 CONNECTION_SECONDS = 30
+JAM_QUEUE_ROWS = 50
 
 
 class RemoteServer(QObject):
@@ -77,21 +78,17 @@ class RemoteControl(QObject):
     def __init__(self, window):
         super().__init__()
         self.w = window
-        self.jam = None   # the running jam's key
+        self.jam = None   # the running JamRoom
 
     def handle(self, name, args):
         command = getattr(self, f"cmd_{name}", None)
         if command is None:
             raise ValueError("Orden desconocida")
         try:
-            command(**args)
+            reply = command(**args)
         except TypeError:
             raise ValueError("Orden mal armada")
-        if name == "snapshot":
-            return self.snapshot()
-        if name == "view":
-            return {"rows": self.view()}
-        return self.state()
+        return self.state() if reply is None else reply
 
     # ----- state -----
 
@@ -108,7 +105,7 @@ class RemoteControl(QObject):
         upcoming = e.order.peek() if t is not None else None
         heard, at = e.heard_now() if t is not None else (None, time.monotonic())
         return {
-            "jam": self.jam,
+            "jam": self.jam.key if self.jam is not None else None,
             "track_id": t["id"] if t is not None else None,
             "next_id": upcoming["id"] if upcoming is not None else None,
             "position": e.position_now() if t is not None else 0.0,
@@ -128,7 +125,7 @@ class RemoteControl(QObject):
         pass
 
     def cmd_snapshot(self):
-        pass
+        return self.snapshot()
 
     def snapshot(self):
         """Everything needed to carry on elsewhere: the pool, mode, queue, track and second."""
@@ -206,7 +203,7 @@ class RemoteControl(QObject):
             self.engine.enqueue(tracks)
 
     def cmd_view(self):
-        pass
+        return {"rows": self.view()}
 
     def cmd_jump(self, track_id):
         order = self.engine.order
@@ -237,7 +234,47 @@ class RemoteControl(QObject):
 
     def cmd_jam(self, on):
         """Start a jam (a running one keeps its key) or end it."""
-        self.jam = (self.jam or secrets.token_urlsafe(16)) if on else None
+        self.jam = (self.jam or JamRoom()) if on else None
+
+    def _room(self, key):
+        if self.jam is None or self.jam.key != key:
+            raise ValueError("La jam terminó")
+        return self.jam
+
+    def cmd_jam_state(self, present=()):
+        """The state plus who is in and what they queued; present: tokens of the guests whose
+        page asked since the last time."""
+        state, room = self.state(), self.jam
+        if room is None:
+            return state
+        room.seen(present)
+        order = self.engine.order
+        return {**state,
+                "people": [{"id": p.id, "name": p.name, "token": p.token, "here": room.is_here(p)}
+                           for p in room.people],
+                "by": room.describe(order.current)["by"] if order.current is not None else None,
+                "queue": [{"track_id": t["id"], **room.describe(t)} for t in order.queue[:JAM_QUEUE_ROWS]]}
+
+    def cmd_jam_join(self, key, name):
+        person = self._room(key).join(name)
+        return {"token": person.token, "name": person.name}
+
+    def cmd_jam_add(self, key, token, track_id):
+        room, order = self._room(key), self.engine.order
+        person = room.person(token)
+        tracks = tracks_by_ids(self.w.con, [track_id])
+        if not tracks:
+            raise ValueError("Ese tema ya no está en la biblioteca")
+        room.check_adding(person, tracks[0], order.queue)
+        room.add(person, tracks[0], [*order.queue, *order.history])
+        self.engine.enqueue(tracks)
+
+    def cmd_jam_take_out(self, key, token, entry):
+        room = self._room(key)
+        track = room.own_track(room.person(token), entry)
+        if not any(t is track for t in self.engine.order.queue):
+            raise ValueError("Ese tema ya no está en la cola")
+        self.engine.dequeue(track)
 
     def cmd_collections_changed(self, id=None):
         """The phone edited a collection: show it here too."""

@@ -100,11 +100,13 @@ class PlayOrder:
         self.queue.extend(tracks)
 
     def dequeue(self, track):
-        for i, t in enumerate(self.queue):
-            if t["id"] == track["id"]:
-                del self.queue[i]
-                return True
-        return False
+        i = next((i for i, t in enumerate(self.queue) if t is track), None)
+        if i is None:
+            i = next((i for i, t in enumerate(self.queue) if t["id"] == track["id"]), None)
+        if i is None:
+            return False
+        del self.queue[i]
+        return True
 
     def move_queued(self, source, target):
         """Move queue[source] so it ends up at index 'target'. False if an index is invalid."""

@@ -1071,3 +1071,36 @@ def test_a_jam_lives_in_the_desktop_and_keeps_its_key(window):
     assert abs(state["at"] - state["heard"] - before) < 0.3   # position and clock move together
     assert handle("jam", {"on": False})["jam"] is None
     assert handle("jam", {"on": True})["jam"] != key
+
+
+def test_jam_guests_share_the_desktops_queue(window):
+    handle = window.remote.handle
+    key = handle("jam", {"on": True})["jam"]
+    window._play_collection(window.cid)
+    order = window.engine.order
+    ana = handle("jam_join", {"key": key, "name": "Ana"})["token"]
+    beto = handle("jam_join", {"key": key, "name": "Beto"})["token"]
+    track_id = order.tracks[0]["id"]
+    handle("jam_add", {"key": key, "token": ana, "track_id": track_id})
+    with pytest.raises(ValueError, match="ya está"):
+        handle("jam_add", {"key": key, "token": beto, "track_id": track_id})
+    window.engine.play_next([order.tracks[0]])   # the host queues the same one, ahead
+    state = handle("jam_state", {"present": [ana]})
+    assert [q["by"] for q in state["queue"]] == [None, "Ana"]
+    assert [p["name"] for p in state["people"]] == ["Ana", "Beto"]
+    entry = state["queue"][1]["entry"]
+    with pytest.raises(ValueError, match="vos"):
+        handle("jam_take_out", {"key": key, "token": beto, "entry": entry})
+    handle("jam_take_out", {"key": key, "token": ana, "entry": entry})
+    assert [q["by"] for q in handle("jam_state", {})["queue"]] == [None]
+    with pytest.raises(ValueError):
+        handle("jam_take_out", {"key": key, "token": ana, "entry": entry})
+    handle("dequeue", {"track_id": track_id})
+    handle("jam_add", {"key": key, "token": ana, "track_id": track_id})
+    window.engine.next()
+    assert handle("jam_state", {})["by"] == "Ana"   # still known while it plays
+    for wrong in ({"key": "otra", "token": ana}, {"key": key, "token": "otra"}):
+        with pytest.raises(ValueError):
+            handle("jam_add", {**wrong, "track_id": track_id})
+    handle("jam", {"on": False})
+    assert "people" not in handle("jam_state", {})

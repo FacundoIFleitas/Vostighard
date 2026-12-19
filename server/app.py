@@ -1,9 +1,10 @@
 import secrets
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Cookie, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from core import __version__
@@ -25,6 +26,9 @@ MEDIA_TYPES = {
     ".flac": "audio/flac", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".opus": "audio/ogg",
     ".m4a": "audio/mp4", ".wav": "audio/wav", ".ape": "audio/x-ape", ".wv": "audio/x-wavpack",
 }
+
+
+JAM_SEARCH_ROWS = 60
 
 
 def _track(t):
@@ -89,6 +93,7 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
     desktop = desktop or Desktop()
     jam = Jam(desktop)
     failed_jams = FailedKeys()   # apart: an old link must not lock out the phones of that house
+    jam_search = threading.Lock()   # one at a time: guests typing must not slow the jam's clock down
 
     def playing(con, call):
         """Run a session call; 404 if the device has no session (e.g. the server restarted)."""
@@ -437,6 +442,20 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         except (DesktopClosed, DesktopError):
             raise HTTPException(503, "La PC de la jam no responde")
 
+    def jam_guest(key: str, request: Request, guest: str | None = Cookie(None)):
+        """The token of somebody who entered this jam."""
+        if jam_call(request, lambda: jam.guest(key, guest)) is None:
+            raise HTTPException(401, "Entrá a la jam primero")
+        return guest
+
+    def jam_order(request, key, name, args):
+        def run():
+            try:
+                return jam.order(key, name, args)
+            except DesktopError as e:
+                raise HTTPException(400, str(e))
+        return jam_call(request, run)
+
     @app.get("/jam/{key}", response_class=HTMLResponse)
     def jam_page(key: str):
         """The same page for any key: it finds out by itself whether the jam is on."""
@@ -453,13 +472,44 @@ def create_app(db_path, cover_cache=CACHE_DIR, desktop=None):
         return {"now": time.monotonic()}
 
     @app.get("/jam/{key}/state")
-    def jam_state(key: str, request: Request, con=Depends(db)):
-        state = jam_call(request, lambda: jam.state(key))
-        tracks = {t["id"]: _track(t) for t in tracks_by_ids(con, [i for i in (state["track_id"], state["next_id"]) if i])}
+    def jam_state(key: str, request: Request, guest: str | None = Cookie(None), con=Depends(db)):
+        state = jam_call(request, lambda: jam.state(key, guest))
+        me = guest and next((p for p in state["people"] if p["token"] == guest), None)
+        ids = {i for i in (state["track_id"], state["next_id"], *(q["track_id"] for q in state["queue"])) if i}
+        tracks = {t["id"]: _track(t) for t in tracks_by_ids(con, ids)}
         return {"track": tracks.get(state["track_id"]), "next": tracks.get(state["next_id"]),
-                "position": state["heard"], "at": state["at"], "paused": state["paused"]}
+                "position": state["heard"], "at": state["at"], "paused": state["paused"],
+                "me": me["name"] if me else None, "by": state["by"],
+                "people": [p["name"] for p in state["people"] if p["here"]],
+                "queue": [{"track": tracks[q["track_id"]], "by": q["by"],
+                           "mine": q["entry"] if me and q["person"] == me["id"] else None}
+                          for q in state["queue"] if q["track_id"] in tracks]}
 
-    @app.get("/jam/{key}/tracks/{track_id}")
+    @app.post("/jam/{key}/join")
+    def jam_join(key: str, request: Request, response: Response, name: str = Body(embed=True, max_length=100)):
+        person = jam_order(request, key, "jam_join", {"name": name})
+        # a cookie and not a header: the audio element has to send it too
+        response.set_cookie("guest", person["token"], path=f"/jam/{key}", httponly=True, samesite="strict",
+                            secure="x-forwarded-for" in request.headers)   # through Tailscale: HTTPS
+        return {"name": person["name"]}
+
+    @app.get("/jam/{key}/search", dependencies=[Depends(jam_guest)])
+    def jam_find(q: str = Query(max_length=200), con=Depends(db)):
+        with jam_search:
+            tracks = search(con, q)[2]
+        return [_track(t) for t in tracks[:JAM_SEARCH_ROWS]]
+
+    @app.post("/jam/{key}/queue")
+    def jam_add(key: str, request: Request, track_id: int = Body(embed=True), guest=Depends(jam_guest)):
+        jam_order(request, key, "jam_add", {"token": guest, "track_id": track_id})
+        return {"ok": True}
+
+    @app.post("/jam/{key}/take_out")
+    def jam_take_out(key: str, request: Request, entry: int = Body(embed=True), guest=Depends(jam_guest)):
+        jam_order(request, key, "jam_take_out", {"token": guest, "entry": entry})
+        return {"ok": True}
+
+    @app.get("/jam/{key}/tracks/{track_id}", dependencies=[Depends(jam_guest)])
     def jam_stream(key: str, track_id: int, request: Request, con=Depends(db)):
         if not jam_call(request, lambda: jam.allows(key, track_id)):
             raise HTTPException(403, "Ese tema no está sonando en la jam")

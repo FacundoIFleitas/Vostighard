@@ -6,7 +6,7 @@
 <title>Jam · Vostighard</title>
 <style nonce="{{nonce}}">
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px;
+  body { margin: 0; min-height: 100vh; display: grid; place-items: safe center; padding: 24px 16px;
          background: #16161A; color: #E8E4DC; font: 16px/1.45 system-ui, sans-serif; }
   main { width: min(100%, 360px); text-align: center; }
   #cover { width: 100%; aspect-ratio: 1; object-fit: contain; background: #0E0E11; border-radius: 10px; }
@@ -17,6 +17,22 @@
            background: #D9822B; color: #16161A; font: inherit; font-weight: 600; cursor: pointer; }
   button:focus-visible { outline: 2px solid #E8E4DC; outline-offset: 2px; }
   #details { margin-top: 12px; font-size: .8rem; font-variant-numeric: tabular-nums; }
+  input { width: 100%; margin-top: 18px; padding: 12px; border: 1px solid #3A3A42; border-radius: 8px;
+          background: #1E1E23; color: inherit; font: inherit; }
+  input:focus-visible { outline: 2px solid #D9822B; outline-offset: 1px; }
+  form button { margin-top: 10px; }
+  #room { margin-top: 26px; text-align: left; }
+  #room input { margin-top: 0; }
+  h2 { margin: 24px 0 6px; font-size: .95rem; color: #D9822B; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid #26262C; }
+  li > div { flex: 1; min-width: 0; }
+  li p, #notice { font-size: .85rem; }
+  li b { font-weight: 500; overflow-wrap: anywhere; }
+  li button { flex: none; width: auto; margin: 0; padding: 9px 13px; font-size: .85rem;
+              background: #2A2A31; color: #E8E4DC; }
+  li button:disabled { opacity: .5; cursor: default; }
+  #notice { margin-top: 8px; min-height: 1.45em; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -25,9 +41,23 @@
   <img id="cover" alt="" hidden>
   <h1 id="title">Jam de Vostighard</h1>
   <p id="artist"></p>
-  <button id="enter">Entrar a la jam</button>
+  <p id="by"></p>
+  <form id="door">
+    <input id="name" maxlength="30" placeholder="Tu nombre" aria-label="Tu nombre" autocomplete="nickname" required>
+    <button>Entrar a la jam</button>
+  </form>
+  <button id="enter" hidden>Volver a escuchar</button>
   <p id="status" role="status"></p>
   <p id="details"></p>
+  <section id="room" hidden>
+    <input id="query" type="search" maxlength="200" placeholder="Buscar un tema para agregar" aria-label="Buscar un tema para agregar" autocomplete="off">
+    <p id="notice" role="status"></p>
+    <ul id="results"></ul>
+    <h2>A continuación</h2>
+    <ul id="queue"></ul>
+    <h2 id="count"></h2>
+    <p id="people"></p>
+  </section>
 </main>
 <script nonce="{{nonce}}">
 "use strict";
@@ -63,6 +93,17 @@ async function get(path) {
   return reply.json();
 }
 
+async function post(path, body) {
+  const reply = await fetch(BASE + path, { method: "POST", headers: { "Content-Type": "application/json" },
+                                           body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+  if (!reply.ok) {
+    const { detail } = await reply.json().catch(() => ({}));
+    throw Object.assign(new Error(), { status: reply.status, text: typeof detail === "string" ? detail : "No se pudo" });
+  }
+  return reply.json();
+}
+const why = e => e.text || "No hay conexión con la PC: probá de nuevo";
+
 async function readClock() {
   const before = here(), { now } = await get("/clock"), after = here();
   clocks.push({ trip: after - before, offset: now - (before + after) / 2 });
@@ -72,7 +113,7 @@ async function readClock() {
 }
 
 function load(element, track) {
-  if (element.dataset.track === String(track.id)) return;
+  if (element.dataset.track === String(track.id) && !element.error) return;
   element.dataset.track = track.id;
   element.preload = "auto";
   element.src = url(track);
@@ -141,7 +182,9 @@ function correct() {
     startedNow = false;
     if (Math.abs(drift) < 0.4) startDelay = Math.min(0.4, Math.max(0, startDelay - drift * 0.7));
   }
-  $("details").textContent = `Diferencia con la PC: ${Math.round(drift * 1000)} ms`;
+  // right after a seek on the PC this is the size of the jump, not how far apart they sound
+  $("details").textContent = Math.abs(drift) > 0.5 ? "Acomodándose con la PC…"
+                                                   : `Diferencia con la PC: ${Math.round(drift * 1000)} ms`;
   if (Math.abs(drift) > TOLERANCE) { fineLeft = Math.max(fineLeft, 1); place(); }
   else if (Math.abs(drift) > FINE && fineLeft > 0) { fineLeft--; place(); }
 }
@@ -192,7 +235,7 @@ function follow(next, ownAdvance = false) {
       cancel();
       if (!ownAdvance) player.pause();   // otherwise its last milliseconds end by themselves
       if (spare.dataset.track === String(next.track.id)) [player, spare] = [spare, player];
-      else load(player, next.track);
+      else if (joined) load(player, next.track);   // the files are only for who is in
     }
   }
   if (!next.track || next.paused) {
@@ -208,9 +251,10 @@ async function poll() {
   for (let round = 0; !over; round++) {
     try {
       if (round % 5 === 0) await readClock();
-      const news = await get("/state");
+      const asked = here(), news = await get("/state");
       // the PC may be a moment behind: do not go back to the track that just ended here
       if (!(news.track && news.track.id === left && here() - leftAt < 2)) follow(news);
+      showRoom(news, asked);
       if (cut) { cut = false; say(joined && state && state.paused ? "En pausa" : ""); }
       correct();
     } catch (e) {
@@ -228,12 +272,96 @@ function finish(text) {
   player.pause(); spare.pause();
   show(null);
   $("title").textContent = text;
-  $("enter").hidden = true;
-  $("details").textContent = "";
+  $("enter").hidden = $("door").hidden = $("room").hidden = true;
+  $("details").textContent = $("by").textContent = "";
   say("");
 }
 
-$("enter").addEventListener("click", () => {
+// ----- who is in, the queue and adding to it -----
+
+function row(track, note, label, action) {
+  const li = document.createElement("li"), texts = document.createElement("div");
+  const title = document.createElement("b"), under = document.createElement("p");
+  title.textContent = track.title;
+  under.textContent = track.artist + (note ? ` · ${note}` : "");
+  texts.append(title, under);
+  li.append(texts);
+  if (label) {
+    const button = document.createElement("button");
+    button.textContent = label;
+    button.setAttribute("aria-label", `${label} ${track.title}`);
+    button.addEventListener("click", () => action(button));
+    li.append(button);
+  }
+  return li;
+}
+
+let shownQueue = "", enteredAt = 0;
+function showRoom(news, asked) {
+  const inside = Boolean(news.me);
+  if (!inside && asked < enteredAt) return;   // asked before entering
+  $("door").hidden = inside;
+  $("room").hidden = !inside;
+  $("enter").hidden = !inside || joined;
+  $("by").textContent = news.by ? `Lo agregó ${news.by}` : "";
+  if (!inside) {
+    if (joined) { joined = false; cancel(); player.pause(); say("Volvé a entrar a la jam"); }
+    return;
+  }
+  $("count").textContent = news.people.length === 1 ? "1 persona en la jam" : `${news.people.length} personas en la jam`;
+  $("people").textContent = news.people.map(p => p === news.me ? `${p} (vos)` : p).join(", ");
+  const same = JSON.stringify([news.next, news.queue]);
+  if (same === shownQueue) return;    // leave the buttons alone while nothing changes
+  shownQueue = same;
+  const rows = news.queue.map(q => row(q.track, q.by && `lo agregó ${q.by}`, q.mine !== null && "Sacar", async button => {
+    button.disabled = true;
+    try { await post("/take_out", { entry: q.mine }); note("Lo sacaste de la cola"); refresh(); }
+    catch (e) { note(why(e)); button.disabled = false; }
+  }));
+  if (news.next && (!news.queue.length || news.queue[0].track.id !== news.next.id)) rows.unshift(row(news.next));
+  $("queue").replaceChildren(...rows);
+}
+
+const note = text => { $("notice").textContent = text; };
+async function refresh() { const asked = here(); try { showRoom(await get("/state"), asked); } catch { /* the next poll will */ } }
+
+let typing = null, searches = 0;
+$("query").addEventListener("input", () => {
+  clearTimeout(typing);
+  const mine = ++searches, q = $("query").value.trim();
+  if (q.length < 2) { $("results").replaceChildren(); note(""); return; }
+  typing = setTimeout(async () => {
+    try {
+      const found = await get(`/search?q=${encodeURIComponent(q)}`);
+      if (mine !== searches) return;
+      note(found.length ? "" : "No hay temas con ese nombre");
+      $("results").replaceChildren(...found.map(t => row(t, t.album, "Agregar", async button => {
+        button.disabled = true;
+        try { await post("/queue", { track_id: t.id }); button.textContent = "Agregado"; note(`Agregaste «${t.title}»`); refresh(); }
+        catch (e) { note(why(e)); button.disabled = false; }
+      })));
+    } catch (e) { if (mine === searches) note(why(e)); }
+  }, 350);
+});
+
+$("door").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = event.target.querySelector("button");
+  button.disabled = true;
+  try {
+    const { name } = await post("/join", { name: $("name").value });
+    try { localStorage.setItem("jam-name", name); } catch { /* private browsing */ }
+    enteredAt = here();
+    $("door").hidden = true;
+    listen();
+    refresh();
+  } catch (e) { say(why(e)); }
+  button.disabled = false;
+});
+try { $("name").value = localStorage.getItem("jam-name") || ""; } catch { /* private browsing */ }
+
+$("enter").addEventListener("click", listen);
+function listen() {
   joined = true;
   $("enter").hidden = true;
   say("Sincronizando…");
@@ -241,7 +369,7 @@ $("enter").addEventListener("click", () => {
   load(player, state.track);
   if (state.next) load(spare, state.next);
   correct();
-});
+}
 
 (async () => {
   for (let i = 0; i < 6; i++) { try { await readClock(); } catch { break; } }

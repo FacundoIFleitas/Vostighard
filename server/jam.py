@@ -1,7 +1,8 @@
 """A jam: friends with the link hear in their browser what this PC plays, at the same second.
 
 The desktop app owns it: it makes the key and forgets it when the jam ends or the app closes,
-so a link never outlives its jam and nothing is stored."""
+so a link never outlives its jam and nothing is stored. The guests live there too (core/jam.py);
+each one's browser keeps a token in a cookie."""
 import hmac
 import threading
 import time
@@ -23,20 +24,43 @@ class Jam:
         self.lock = threading.Lock()
         self._state, self._asked = None, None
         self._key, self._tracks = None, deque(maxlen=RECENT_TRACKS)
+        self._present = set()   # guests whose page asked since the last time the desktop was told
 
-    def state(self, key):
+    def state(self, key, token=None):
         """What the desktop plays, if key is the running jam's. "heard" was true at the
         instant "at" of the monotonic clock, which every process of this PC shares."""
         with self.lock:
             if self._asked is None or self.clock() - self._asked >= STATE_SECONDS:
-                self._state = self.desktop.call("state")
+                present, self._present = self._present, set()
+                self._state = self.desktop.call("jam_state", {"present": sorted(present)})
                 self._asked = self.clock()
                 self._remember(self._state)
             state = self._state
         current = state.get("jam")
         if not current or not hmac.compare_digest(current.encode(), key.encode()):
             raise JamOver()
+        if token is not None and self._guest(state, token) is not None:
+            with self.lock:
+                self._present.add(token)
         return state
+
+    @staticmethod
+    def _guest(state, token):
+        return next((p for p in state["people"] if hmac.compare_digest(p["token"].encode(), token.encode())), None)
+
+    def guest(self, key, token):
+        """The person with that token in this jam, or None."""
+        state = self.state(key, token)
+        return self._guest(state, token) if token else None
+
+    def order(self, key, name, args):
+        """A guest's command for the desktop. The next state() shows its effect."""
+        self.state(key)
+        try:
+            return self.desktop.call(name, {"key": key, **args})
+        finally:
+            with self.lock:
+                self._asked = None
 
     def _remember(self, state):
         if state.get("jam") != self._key:
