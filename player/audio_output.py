@@ -35,6 +35,13 @@ def describe(codec, file_rate, file_bits, devices):
     return text, None
 
 
+def stream_format(codec, params):
+    """Like file_format, for something mpv is playing from the network (its audio-params)."""
+    bits = {"s16": 16, "s32": 24}.get((params or {}).get("format", "").removesuffix("p"))
+    lossless = codec in ("flac", "wav", "ape", "wv")
+    return codec, (params or {}).get("samplerate"), bits if lossless else None
+
+
 def _khz(rate):
     value = f"{rate / 1000:.1f}".rstrip("0").rstrip(".").replace(".", ",")
     return f"{value} kHz"

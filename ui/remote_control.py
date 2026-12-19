@@ -237,6 +237,8 @@ class RemoteControl(QObject):
 
     def cmd_jam(self, on):
         """Start a jam (a running one keeps its key) or end it."""
+        if on and self.w.following is not None:
+            raise ValueError("Primero salí de la jam en la que estás")
         if bool(on) != (self.jam is not None):
             self.jam = JamRoom() if on else None
             self.jam_changed.emit()

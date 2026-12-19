@@ -1,8 +1,9 @@
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (QCheckBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QPushButton, QVBoxLayout, QWidget)
 
+from player.jam_client import JamError
 from server import PORT, devices, publish
 from ui.phones_dialog import NO_TAILSCALE, qr_pixmap, server_running
 
@@ -18,11 +19,13 @@ def _help(text=""):
 
 
 class JamDialog(QDialog):
-    """Start a jam, invite with its link or QR, see who is in and end it. The jam itself lives in
-    RemoteControl: closing this window changes nothing."""
+    """Start a jam, invite with its link or QR, see who is in and end it; or enter a friend's.
+    The jam itself lives in RemoteControl, and being in another one in the player bar
+    (JamFollower): closing this window changes nothing."""
 
     def __init__(self, window):
         super().__init__(window)
+        self.window_ = window
         self.remote = window.remote
         self.setWindowTitle("Jam")
 
@@ -42,6 +45,48 @@ class JamDialog(QDialog):
         self.problem = _help()
         lay.addWidget(self.problem)
         lay.addWidget(self.start, 0, Qt.AlignLeft)
+        title = QLabel("Entrar a la jam de un amigo")
+        title.setObjectName("section")
+        lay.addWidget(title)
+        lay.addWidget(_help("Suena con la calidad de Vostighard, con tu volumen y Bit-perfect. Lo que estabas escuchando "
+                            "queda en pausa y vuelve al salir."))
+        self.friend_link = QLineEdit()
+        self.friend_link.setPlaceholderText("Pegá el link que te pasaron")
+        self.name = QLineEdit(QSettings("Vostighard", "Vostighard").value("jam_name", ""))
+        self.name.setPlaceholderText("Tu nombre")
+        self.name.setMaxLength(30)
+        self.enter = QPushButton("Entrar")
+        self.enter.setObjectName("primary")
+        self.enter.clicked.connect(self._enter)
+        for field in (self.friend_link, self.name):
+            field.returnPressed.connect(self._enter)
+        row = QHBoxLayout()
+        row.addWidget(self.name, 1)
+        row.addWidget(self.enter)
+        self.entering = _help()
+        lay.addWidget(self.friend_link)
+        lay.addLayout(row)
+        lay.addWidget(self.entering)
+
+        self.visiting = QWidget()
+        self.visiting.setFixedWidth(WIDTH)
+        lay = QVBoxLayout(self.visiting)
+        lay.setContentsMargins(0, 0, 0, 0)
+        title = QLabel("Estás en la jam de un amigo")
+        lay.addWidget(title)
+        self.visit_people = _help()
+        self.visit_status = _help()
+        lay.addWidget(self.visit_people)
+        lay.addWidget(self.visit_status)
+        self.listen = QPushButton()
+        self.listen.clicked.connect(window._toggle_play)
+        self.leave = QPushButton("Salir de la jam")
+        self.leave.clicked.connect(lambda: self.window_.following and self.window_.following.leave())
+        row = QHBoxLayout()
+        row.addWidget(self.listen)
+        row.addStretch(1)
+        row.addWidget(self.leave)
+        lay.addLayout(row)
 
         self.running = QWidget()
         self.running.setFixedWidth(WIDTH)
@@ -83,6 +128,7 @@ class JamDialog(QDialog):
         lay.setSizeConstraint(QVBoxLayout.SetFixedSize)   # shrinks with the part being shown
         lay.addWidget(self.intro)
         lay.addWidget(self.running)
+        lay.addWidget(self.visiting)
         for button in self.findChildren(QPushButton):
             button.setAutoDefault(False)
         self.timer = QTimer(self)   # who is here changes by itself
@@ -97,6 +143,54 @@ class JamDialog(QDialog):
             return
         self.problem.setText("")
         self.remote.cmd_jam(True)
+
+    def _enter(self):
+        link, name = self.friend_link.text().strip(), self.name.text().strip()
+        if self.window_.following is not None or not link:
+            return
+        if not name:
+            self.entering.setText("Poné tu nombre")
+            return
+        try:
+            follower = self.window_._follow_jam(link, name)
+        except JamError as e:
+            self.entering.setText(str(e))
+            return
+        QSettings("Vostighard", "Vostighard").setValue("jam_name", name)
+        self.entering.setText("Entrando…")
+        self.enter.setEnabled(False)
+        follower.joined.connect(lambda _name: self._refresh())
+        follower.news.connect(self._show_visit)
+        follower.drift.connect(self._show_drift)
+        follower.notice.connect(self._show_notice)
+        follower.paused.connect(lambda _paused: self._refresh_listen())
+        follower.ended.connect(self._left)
+
+    def _left(self, why):
+        self.entering.setText(why)
+        self.enter.setEnabled(True)
+        if not why:
+            self.friend_link.clear()
+        self._refresh()
+
+    def _show_visit(self, news):
+        self.visit_people.setText("Están: " + ", ".join(f"{p} (vos)" if p == news["me"] else p for p in news["people"]))
+
+    def _show_drift(self, drift):
+        if drift is None:
+            text = "Acomodándose con la otra PC…"
+        else:
+            text = f"Diferencia con la otra PC: {round(drift * 1000)} ms"
+        self.visit_status.setText(text)
+
+    def _show_notice(self, text):
+        if text:
+            self.visit_status.setText(text)
+
+    def _refresh_listen(self):
+        f = self.window_.following
+        if f is not None:
+            self.listen.setText("Dejar de escuchar acá" if f.listening else "Escuchar acá")
 
     def _set(self, name, on):
         if self.remote.jam is not None:
@@ -114,7 +208,10 @@ class JamDialog(QDialog):
 
     def _refresh(self):
         room = self.remote.jam
-        self.intro.setVisible(room is None)
+        visiting = self.window_.following is not None and bool(self.window_.following.callbacks)
+        self.visiting.setVisible(visiting)
+        self.intro.setVisible(room is None and not visiting)
+        self._refresh_listen()
         self.running.setVisible(room is not None)
         if room is None:
             self.link.clear()

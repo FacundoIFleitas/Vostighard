@@ -1814,6 +1814,8 @@ class Window(PlayerBarMixin, QueuePanelMixin, QMainWindow):
 
     def closeEvent(self, event):
         self.remote_server.close()
+        if self.following is not None:
+            self.following.leave()   # what was playing before comes back, to be remembered
         for worker in (self.sync, self.analyzer):
             if worker is not None:
                 worker.requestInterruption()

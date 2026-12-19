@@ -1,13 +1,16 @@
 import sys
+import tempfile
+from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from core.covers import album_cover
-from player.audio_output import describe, device_formats, file_format
+from player.audio_output import describe, device_formats, file_format, stream_format
 from player import equalizer
 from player.engine import Engine
+from player.jam_follower import JamFollower
 from ui.equalizer_dialog import EqualizerDialog
 from ui.icons import icon
 from ui.jam_dialog import JamDialog
@@ -161,8 +164,9 @@ class PlayerBarMixin:
         lay.addLayout(right)
 
         e = self.engine
+        self.following = None   # JamFollower while in somebody else's jam
         self.btn_prev.clicked.connect(lambda: e.previous())
-        self.btn_play.clicked.connect(lambda: e.toggle_pause())
+        self.btn_play.clicked.connect(self._toggle_play)
         self.btn_next.clicked.connect(lambda: e.next())
         self.mode_combo.currentIndexChanged.connect(lambda _i: self._on_mode(self.mode_combo.currentData()))
         self.progress.released_at.connect(e.seek)
@@ -304,16 +308,99 @@ class PlayerBarMixin:
         self.eq_dialog.activateWindow()
 
     def _on_jam_changed(self):
-        self.btn_jam.setChecked(self.remote.jam is not None)
+        self.btn_jam.setChecked(self._in_jam())
         self._refresh_queue()
 
+    def _in_jam(self):
+        return self.remote.jam is not None or self.following is not None
+
     def _open_jam(self):
-        self.btn_jam.setChecked(self.remote.jam is not None)   # the button shows state; clicking only opens
+        self.btn_jam.setChecked(self._in_jam())   # the button shows state; clicking only opens
         if self.jam_dialog is None:
             self.jam_dialog = JamDialog(self)
         self.jam_dialog.show()
         self.jam_dialog.raise_()
         self.jam_dialog.activateWindow()
+
+    # ----- in somebody else's jam: the bar shows what plays there -----
+
+    def _toggle_play(self):
+        if self.following is not None:
+            self.following.listen(not self.following.listening)
+        else:
+            self.engine.toggle_pause()
+
+    def _follow_jam(self, link, name):
+        """Raises JamError if link is not a jam's; whether one gets in comes later, by signals."""
+        f = JamFollower(self.engine, link, name)
+        self.following = f
+        f.joined.connect(lambda _name: self._on_jam_joined())
+        f.track_changed.connect(self._show_jam_track)
+        f.cover.connect(self._show_jam_cover)
+        f.position.connect(self._on_position)
+        f.paused.connect(self._show_paused)
+        f.ended.connect(self._on_jam_left)
+        if self.mpris is not None:
+            f.paused.connect(self.mpris.update_paused)
+        f.start()
+        return f
+
+    def _on_jam_joined(self):
+        self.jam_covers = tempfile.TemporaryDirectory(prefix="vostighard-jam-")
+        self.progress.setEnabled(False)   # only its owner can seek
+        self._on_stopped()
+        self.btn_jam.setChecked(True)
+
+    def _on_jam_left(self, _why):
+        self.following = None
+        self.progress.setEnabled(True)
+        self.btn_jam.setChecked(self._in_jam())
+        if self.engine.current is None:
+            self._on_stopped()
+
+    def _show_jam_track(self, t):
+        self.np_cover_album = None
+        self.np_cover.setPixmap(self.np_empty)
+        if t is None:
+            self._on_stopped()
+            return
+        self.np_title.setText(t["title"])
+        self.np_title.setToolTip(t["title"])
+        self.np_sub.setText(f"{t['artist']} — {t['album']}")
+        self.np_format.setText("")
+        QTimer.singleShot(2 * DEVICE_SETTLE_MS, lambda: self._show_jam_format(t))
+        self._tell_media_controls(t)
+
+    def _tell_media_controls(self, t):
+        if self.mpris is not None:
+            self.mpris.update_track({**t, "album_path": str(Path(self.jam_covers.name) / str(t["id"]))})
+            self.mpris.update_paused(self.following.is_paused())
+
+    def _show_jam_cover(self, track_id, data):
+        f = self.following
+        if f is None or f.track is None or f.track["id"] != track_id:
+            return
+        pixmap = QPixmap()
+        if not pixmap.loadFromData(data):
+            return
+        self.np_cover.setPixmap(pixmap.scaled(NOW_PLAYING_COVER, NOW_PLAYING_COVER,
+                                              Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        folder = Path(self.jam_covers.name) / str(track_id)
+        folder.mkdir(exist_ok=True)
+        (folder / "cover.jpg").write_bytes(data)
+        self._tell_media_controls(f.track)
+
+    def _show_jam_format(self, t):
+        f = self.following
+        if f is None or f.track is not t:
+            return
+        devices = self.engine.output_formats() if sys.platform == "win32" else device_formats()
+        text, warning = describe(*stream_format(t["format"], self.engine.player.audio_params), devices)
+        if self._equalizer_active():
+            text += " · EQ"
+        if warning:
+            text += f'  <span style="color:{LINK}">→ {warning}</span>'
+        self.np_format.setText(text)
 
     def _on_equalizer_changed(self, enabled, gains):
         self.eq_enabled, self.eq_gains = enabled, tuple(gains)
@@ -363,7 +450,7 @@ class PlayerBarMixin:
         QSettings("Vostighard", "Vostighard").setValue("volume", value)
 
     def _build_shortcuts(self):
-        QShortcut(QKeySequence(Qt.Key_Space), self, activated=lambda: self.engine.toggle_pause())
+        QShortcut(QKeySequence(Qt.Key_Space), self, activated=self._toggle_play)
 
         self.remote = RemoteControl(self)
         self.remote.jam_changed.connect(self._on_jam_changed)
@@ -373,9 +460,9 @@ class PlayerBarMixin:
             print("Teclas de medios desactivadas: falta 'pip install dbus-next'")
             return
         e = self.engine
-        self.mpris.toggle.connect(e.toggle_pause)
-        self.mpris.pause.connect(e.pause)
-        self.mpris.play.connect(e.resume)
+        self.mpris.toggle.connect(self._toggle_play)
+        self.mpris.pause.connect(lambda: self.following.listen(False) if self.following else e.pause())
+        self.mpris.play.connect(lambda: self.following.listen(True) if self.following else e.resume())
         self.mpris.next.connect(lambda: e.next())
         self.mpris.previous.connect(lambda: e.previous())
         e.track_changed.connect(self.mpris.update_track)

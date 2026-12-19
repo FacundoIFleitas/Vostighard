@@ -58,6 +58,7 @@ class Engine(QObject):
         self._volume = 100          # the volume asked for; a fade moves mpv's around it
         self._fade_from = self._fade_to = 0.0
         self.keep_queued = lambda track: False   # what stays queued when something else starts playing
+        self._lent = None   # (track, position, given_back) while somebody else uses mpv
         self._fade_seconds = 0.0
         self._fade_done = None
         self._pausing = False
@@ -75,7 +76,7 @@ class Engine(QObject):
         self._file_ended.connect(self._on_file_ended)
         self._went_idle.connect(self._on_idle)
         self._pos.connect(self._on_position)
-        self._pause.connect(self.paused.emit)
+        self._pause.connect(lambda paused: self.paused.emit(paused) if self._lent is None else None)
 
         @self.player.event_callback("start-file")
         def _start_event(event):
@@ -113,6 +114,7 @@ class Engine(QObject):
 
     def play(self, track, tracks, collection_id=None):
         """Start playing 'tracks'. If track is None, the mode picks the first one."""
+        self._end_loan()
         self._close_track(False)
         self.collection_id = collection_id
         self._failures = 0
@@ -122,6 +124,7 @@ class Engine(QObject):
 
     def restore(self, track, tracks, collection_id, position):
         """Load a previous session's track paused at 'position'; nothing sounds until play."""
+        self._end_loan()
         self.collection_id = collection_id
         self._failures = 0
         self._tried = []   # since the last track that played
@@ -133,6 +136,42 @@ class Engine(QObject):
         first = self.order.start(tracks, track, self._saved_weights())
         self.order.enqueue(kept)
         return first
+
+    # ----- lending mpv (volume, equalizer and device included) to a jam one follows -----
+
+    def lend(self, given_back):
+        """Stop and remember where; given_back() is called if the user plays something else."""
+        self._cancel_fade()
+        track, position = self.current, self.position_now()
+        self._close_track(False)
+        self._entries.clear()
+        self._playing_id = self._preloaded_id = None
+        self.order.current = None
+        self._lent = (track, position, given_back)
+        self.player.stop()
+        self.queue_changed.emit()
+
+    def take_back(self):
+        """As it was when lent, paused."""
+        if self._lent is None:
+            return
+        track, position, _ = self._lent
+        self._lent = None
+        self.player.stop()
+        if track is None:
+            self.stopped.emit()
+            return
+        self.order.current = track
+        self._failures = 0
+        self._tried = []
+        self._load(track, start=position, paused=True)
+        self.paused.emit(True)
+        self.queue_changed.emit()
+
+    def _end_loan(self):
+        if self._lent is not None:
+            given_back, self._lent = self._lent[2], None
+            given_back()
 
     def position_now(self):
         return self.player.time_pos or 0.0
@@ -147,7 +186,7 @@ class Engine(QObject):
         return None if position is None else max(0.0, position), time.monotonic()
 
     def next(self):
-        if self.order.mode is None and not self.order.queue:
+        if self._lent is not None or (self.order.mode is None and not self.order.queue):
             return
         self._close_track(False)
         track = self.order.advance()
@@ -175,7 +214,7 @@ class Engine(QObject):
         tracks = list(tracks)
         if not tracks:
             return
-        if self.current is None:
+        if self.current is None and self._lent is None:
             self.play(tracks[0], tracks)
             return
         self.order.play_next(tracks)
@@ -186,7 +225,7 @@ class Engine(QObject):
         tracks = list(tracks)
         if not tracks:
             return
-        if self.current is None:
+        if self.current is None and self._lent is None:
             self.play(tracks[0], tracks)
             return
         self.order.enqueue(tracks)
