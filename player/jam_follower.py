@@ -1,5 +1,6 @@
 """Follows somebody else's jam with this PC's own mpv: the original file, placed so that it sounds
 at the same second as there. The playback speed is never touched (it would resample the music)."""
+import queue
 import statistics
 import threading
 import time
@@ -38,6 +39,7 @@ class JamFollower(QObject):
     _file_started = Signal(int)
     _file_ended = Signal(int, int)
     _restarted = Signal()
+    _answered = Signal(object, object)
 
     def __init__(self, engine, link, name):
         """Raises JamError if link is not a jam's."""
@@ -47,7 +49,8 @@ class JamFollower(QObject):
         self.name = name
         self.active = False
         self.listening = True
-        self.state = None
+        self.state = None               # the last news it acted on
+        self.latest = None              # the last news
         self.track = self.next = None
         self.playing_id = self.next_id = None
         self.offset = self.zero = 0.0
@@ -63,12 +66,14 @@ class JamFollower(QObject):
         self.left, self.left_at = None, 0.0   # the track that ended here by itself, and when
         self.cover_wanted = None
         self.stop_event = threading.Event()
+        self.orders = queue.SimpleQueue()   # for the network thread: (call, done, refused)
 
         self._news.connect(self._follow)
         self._failed.connect(self._network_failed)
         self._file_started.connect(self._on_file_started)
         self._file_ended.connect(self._on_file_ended)
         self._restarted.connect(self._on_restarted)
+        self._answered.connect(lambda reply, value: reply(value) if self.active and reply is not None else None)
         self.ticker = QTimer(self)
         self.ticker.setInterval(TICK_MS)
         self.ticker.timeout.connect(self._tick)
@@ -110,6 +115,7 @@ class JamFollower(QObject):
             return
         self.active = False
         self.stop_event.set()
+        self.orders.put(None)
         self.ticker.stop()
         self._cancel()
         if self.callbacks:
@@ -151,8 +157,25 @@ class JamFollower(QObject):
                     break
                 self._failed.emit(str(e), False)
             tries += 1
-            self.stop_event.wait(POLL_SECONDS)
+            self._run_orders(time.monotonic() + POLL_SECONDS)
         client.close()
+
+    def _run_orders(self, until):
+        """The user's orders until it is time to ask again; at once if one changed something."""
+        while not self.stop_event.is_set():
+            try:
+                order = self.orders.get(timeout=max(0.0, until - time.monotonic()))
+            except queue.Empty:
+                return
+            if order is None:
+                return
+            call, done, refused = order
+            try:
+                self._answered.emit(done, call())
+            except JamError as e:
+                self._answered.emit(refused, str(e))
+            if call.__name__ != "search":
+                return
 
     def _fetch_cover(self, track_id):
         try:
@@ -168,6 +191,29 @@ class JamFollower(QObject):
             self._stop(text, give_back=True)
         else:
             self.notice.emit(f"{text}. Reintentando…")
+
+    # ----- orders: done(answer) or refused(text) run later on the GUI thread -----
+
+    def _order(self, name, value, done, refused):
+        def call():
+            return getattr(self.client, name)(value)
+        call.__name__ = name
+        self.orders.put((call, done, refused))
+
+    def search(self, text, done, refused):
+        self._order("search", text, done, refused)
+
+    def add(self, track_id, done, refused):
+        self._order("add", track_id, done, refused)
+
+    def take_out(self, entry, done, refused):
+        self._order("take_out", entry, done, refused)
+
+    def may_control(self):
+        return self.latest is not None and self.latest["control"]
+
+    def control(self, action, refused):
+        self._order("control", action, None, refused)
 
     # ----- the other PC's news -----
 
@@ -185,6 +231,7 @@ class JamFollower(QObject):
             return
         self.offset = offset
         self.notice.emit("")
+        self.latest = news
         self.news.emit(news)
         track, position = news["track"], news["position"]
         track_id = track and track["id"]

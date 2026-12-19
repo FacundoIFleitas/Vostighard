@@ -3,7 +3,7 @@ import http.client
 import json
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 TIMEOUT = 8
 MAX_REPLY = 8 * 1024 * 1024
@@ -104,6 +104,18 @@ class JamClient:
         after = time.monotonic()
         self.clocks = [*self.clocks[1 - CLOCKS:], (after - before, now - (before + after) / 2)]
         return min(self.clocks)[1]
+
+    def search(self, text):
+        return self.json("GET", f"/search?q={quote(text[:200], safe='')}")[1]
+
+    def add(self, track_id):
+        return self.json("POST", "/queue", {"track_id": track_id})[1]
+
+    def take_out(self, entry):
+        return self.json("POST", "/take_out", {"entry": entry})[1]
+
+    def control(self, action):
+        return self.json("POST", "/control", {"action": action})[1]
 
     def cover(self, track_id):
         return self.request("GET", f"/cover/{track_id}")[1]

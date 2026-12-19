@@ -41,6 +41,8 @@ class QueuePanelMixin:
 
     def _refresh_queue(self):
         rows = self.engine.queue_view()
+        if self.following is not None:
+            rows = [("La cola de la jam está en la ventana Jam", "header")]
         self.queue_rows = [t for t, _s in rows]
         self.queue_states = [s for _t, s in rows]
         self.queue_list.clear()

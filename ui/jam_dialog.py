@@ -8,6 +8,7 @@ from server import PORT, devices, publish
 from ui.phones_dialog import NO_TAILSCALE, qr_pixmap, server_running
 
 REFRESH_MS = 2000
+TYPING_MS = 350
 WIDTH = 420
 
 
@@ -16,6 +17,10 @@ def _help(text=""):
     label.setObjectName("help")
     label.setWordWrap(True)
     return label
+
+
+def _line(track):
+    return f"{track['title']}   ·   {track['artist']}"
 
 
 class JamDialog(QDialog):
@@ -78,6 +83,52 @@ class JamDialog(QDialog):
         self.visit_status = _help()
         lay.addWidget(self.visit_people)
         lay.addWidget(self.visit_status)
+        self.controls = QWidget()
+        row = QHBoxLayout(self.controls)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.pause_all = QPushButton()
+        self.pause_all.clicked.connect(self._pause_all)
+        for text, action in (("Anterior", "previous"), (None, None), ("Siguiente", "next")):
+            button = self.pause_all if action is None else QPushButton(text)
+            if action is not None:
+                button.clicked.connect(lambda _on=False, a=action: window._jam_control(a))
+            row.addWidget(button, 1)
+        lay.addWidget(self.controls)
+
+        self.query = QLineEdit()
+        self.query.setPlaceholderText("Buscar en la biblioteca de tu amigo")
+        self.query.setClearButtonEnabled(True)
+        self.typing = QTimer(self)
+        self.typing.setSingleShot(True)
+        self.typing.setInterval(TYPING_MS)
+        self.typing.timeout.connect(self._search)
+        self.query.textChanged.connect(lambda _text: self.typing.start())
+        self.results = QListWidget()
+        self.results.setFixedHeight(170)
+        self.results.setSelectionMode(QListWidget.ExtendedSelection)
+        self.results.itemDoubleClicked.connect(lambda _item: self._add())
+        self.results.itemSelectionChanged.connect(self._update_visit_buttons)
+        self.add = QPushButton("Agregar a la cola")
+        self.add.clicked.connect(self._add)
+        self.answer = _help()
+        row = QHBoxLayout()
+        row.addWidget(self.answer, 1)
+        row.addWidget(self.add)
+        lay.addWidget(self.query)
+        lay.addWidget(self.results)
+        lay.addLayout(row)
+
+        title = QLabel("A continuación")
+        title.setObjectName("section")
+        self.visit_queue = QListWidget()
+        self.visit_queue.setFixedHeight(130)
+        self.visit_queue.itemSelectionChanged.connect(self._update_visit_buttons)
+        self.take_out = QPushButton("Sacar de la cola")
+        self.take_out.setToolTip("Solo los temas que agregaste vos")
+        self.take_out.clicked.connect(self._take_out)
+        lay.addWidget(title)
+        lay.addWidget(self.visit_queue)
+        lay.addWidget(self.take_out, 0, Qt.AlignRight)
         self.listen = QPushButton()
         self.listen.clicked.connect(window._toggle_play)
         self.leave = QPushButton("Salir de la jam")
@@ -135,6 +186,7 @@ class JamDialog(QDialog):
         self.timer.setInterval(REFRESH_MS)
         self.timer.timeout.connect(self._refresh_people)
         self.remote.jam_changed.connect(self._refresh)
+        self._update_visit_buttons()
         self._refresh()
 
     def _start(self):
@@ -169,12 +221,79 @@ class JamDialog(QDialog):
     def _left(self, why):
         self.entering.setText(why)
         self.enter.setEnabled(True)
+        self.typing.stop()
+        for part in (self.query, self.results, self.visit_queue, self.answer):
+            part.clear()
+        self.shown_queue = None
         if not why:
             self.friend_link.clear()
         self._refresh()
 
     def _show_visit(self, news):
         self.visit_people.setText("Están: " + ", ".join(f"{p} (vos)" if p == news["me"] else p for p in news["people"]))
+        self.controls.setVisible(news["control"] and news["track"] is not None)
+        self.pause_all.setText("Seguir" if news["paused"] else "Pausar para todos")
+        shown = (news["next"] and news["next"]["id"], [(q["track"]["id"], q["by"], q["mine"]) for q in news["queue"]])
+        if shown == self.shown_queue:
+            return   # keep the selection while nothing changes
+        self.shown_queue = shown
+        self.visit_queue.clear()
+        rows = [(q["track"], q["by"], q["mine"]) for q in news["queue"]]
+        if news["next"] is not None and (not rows or rows[0][0]["id"] != news["next"]["id"]):
+            rows.insert(0, (news["next"], None, None))
+        for track, by, mine in rows:
+            item = QListWidgetItem(_line(track) + (f"   ·   {by}" if by else ""))
+            item.setData(Qt.UserRole, mine)
+            self.visit_queue.addItem(item)
+        self._update_visit_buttons()
+
+    shown_queue = None
+
+    def _pause_all(self):
+        follower = self.window_.following
+        if follower is not None and follower.latest is not None:
+            self.window_._jam_control("resume" if follower.latest["paused"] else "pause")
+
+    def _search(self):
+        text, follower = self.query.text().strip(), self.window_.following
+        if follower is None:
+            return
+        if len(text) < 2:
+            self.results.clear()
+            self.answer.clear()
+            return
+
+        def found(tracks):
+            if self.query.text().strip() != text:
+                return   # went on typing
+            self.results.clear()
+            self.answer.setText("" if tracks else "No hay temas con ese nombre")
+            for track in tracks:
+                item = QListWidgetItem(_line(track))
+                item.setToolTip(f"{track['title']} — {track['artist']} ({track['album']})")
+                item.setData(Qt.UserRole, track["id"])
+                item.setData(Qt.UserRole + 1, track["title"])
+                self.results.addItem(item)
+            self._update_visit_buttons()
+        follower.search(text, found, self.answer.setText)
+
+    def _add(self):
+        follower = self.window_.following
+        for item in self.results.selectedItems() if follower is not None else []:
+            title = item.data(Qt.UserRole + 1)
+            follower.add(item.data(Qt.UserRole), lambda _ok, t=title: self.answer.setText(f"Agregaste «{t}»"),
+                         self.answer.setText)
+
+    def _take_out(self):
+        item, follower = self.visit_queue.currentItem(), self.window_.following
+        if follower is not None and item is not None and item.data(Qt.UserRole) is not None:
+            follower.take_out(item.data(Qt.UserRole), lambda _ok: self.answer.setText("Lo sacaste de la cola"),
+                              self.answer.setText)
+
+    def _update_visit_buttons(self):
+        self.add.setEnabled(bool(self.results.selectedItems()))
+        chosen = self.visit_queue.selectedItems()
+        self.take_out.setEnabled(bool(chosen) and chosen[0].data(Qt.UserRole) is not None)
 
     def _show_drift(self, drift):
         if drift is None:

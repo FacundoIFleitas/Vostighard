@@ -7,6 +7,7 @@ import uvicorn
 from player import jam_client
 from player.jam_client import JamClient, JamError, parse_link
 from server.app import create_app
+from server.desktop import DesktopError
 from tests.test_ui import audio_root, qapp, wait, wait_for, window   # noqa: F401 (fixtures)
 
 KEY = "k" * 22
@@ -49,6 +50,7 @@ class Host:
         self.ids = [r[0] for r in con.execute("SELECT id FROM tracks ORDER BY id")]
         self.began, self.paused, self.stopped_at, self.people = time.monotonic(), False, 0.0, []
         self.track, self.next, self.key, self.orders = self.ids[0], self.ids[1], KEY, []
+        self.queue, self.actions, self.control = [], [], False
         app = create_app(window.db_path, desktop=self)
         config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error")
         self.server = uvicorn.Server(config)
@@ -65,8 +67,19 @@ class Host:
         if name == "jam_join":
             self.people.append({"id": 1, "name": args["name"], "token": "ficha", "here": True})
             return {"token": "ficha", "name": args["name"]}
+        if name == "jam_add":
+            if any(q["track_id"] == args["track_id"] for q in self.queue):
+                raise DesktopError("Ese tema ya está en la cola")
+            self.queue.append({"track_id": args["track_id"], "entry": len(self.queue) + 1, "by": "Ana", "person": 1})
+            return {}
+        if name == "jam_take_out":
+            self.queue = [q for q in self.queue if q["entry"] != args["entry"]]
+            return {}
+        if name == "jam_control":
+            self.actions.append(args["action"])
+            return {}
         return {"jam": self.key, "track_id": self.track, "next_id": self.next, "heard": self.second(),
-                "at": time.monotonic(), "paused": self.paused, "by": None, "control": False, "queue": [],
+                "at": time.monotonic(), "paused": self.paused, "by": None, "control": self.control, "queue": list(self.queue),
                 "people": list(self.people)}
 
     def at(self, second):
@@ -146,3 +159,39 @@ def test_the_jam_ends_there(window, host):   # noqa: F811
     assert wait_for(lambda: window.following is None)
     assert "terminó" in window.jam_dialog.entering.text() and window.jam_dialog.enter.isEnabled()
     assert window.np_title.text() == "Nada sonando"
+
+
+def test_searching_queueing_and_controlling_from_the_window(window, host):   # noqa: F811
+    window._open_jam()
+    dialog = window.jam_dialog
+    dialog.friend_link.setText(host.link)
+    dialog.name.setText("Ana")
+    dialog.enter.click()
+    assert wait_for(lambda: dialog.visiting.isVisible() and dialog.visit_queue.count() == 1)   # what comes next
+    assert not dialog.controls.isVisible() and not dialog.take_out.isEnabled()
+    window._next()
+    assert host.actions == []
+
+    dialog.query.setText("tema 3 artaud")
+    assert wait_for(lambda: dialog.results.count() == 1)
+    dialog.results.selectAll()
+    dialog.add.click()
+    assert wait_for(lambda: len(host.queue) == 1 and dialog.visit_queue.count() == 2)
+    assert "Agregaste" in dialog.answer.text()
+    dialog.add.click()
+    assert wait_for(lambda: "ya está" in dialog.answer.text())
+    dialog.visit_queue.setCurrentRow(0)
+    assert not dialog.take_out.isEnabled()     # nobody added that one
+    dialog.visit_queue.setCurrentRow(1)
+    dialog.take_out.click()
+    assert wait_for(lambda: host.queue == [] and dialog.visit_queue.count() == 1)
+    dialog.query.setText("zzzz")
+    assert wait_for(lambda: "No hay temas" in dialog.answer.text()) and dialog.results.count() == 0
+
+    host.control = True
+    assert wait_for(lambda: dialog.controls.isVisible())
+    window._next()
+    dialog.pause_all.click()
+    assert wait_for(lambda: host.actions == ["next", "pause"])
+    dialog.leave.click()
+    assert window.following is None and dialog.visit_queue.count() == 0 and dialog.query.text() == ""

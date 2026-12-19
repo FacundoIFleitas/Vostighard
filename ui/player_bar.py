@@ -165,9 +165,9 @@ class PlayerBarMixin:
 
         e = self.engine
         self.following = None   # JamFollower while in somebody else's jam
-        self.btn_prev.clicked.connect(lambda: e.previous())
+        self.btn_prev.clicked.connect(self._previous)
         self.btn_play.clicked.connect(self._toggle_play)
-        self.btn_next.clicked.connect(lambda: e.next())
+        self.btn_next.clicked.connect(self._next)
         self.mode_combo.currentIndexChanged.connect(lambda _i: self._on_mode(self.mode_combo.currentData()))
         self.progress.released_at.connect(e.seek)
         self.progress.valueChanged.connect(self._on_progress_dragged)
@@ -330,6 +330,19 @@ class PlayerBarMixin:
         else:
             self.engine.toggle_pause()
 
+    def _next(self):
+        self._jam_control("next") if self.following is not None else self.engine.next()
+
+    def _previous(self):
+        self._jam_control("previous") if self.following is not None else self.engine.previous()
+
+    def _jam_control(self, action):
+        """For everybody in the jam, if its owner lets the guests."""
+        if self.following.may_control():
+            self.following.control(action, self.toast.show_text)
+        else:
+            self.toast.show_text("Solo quien armó la jam maneja la música")
+
     def _follow_jam(self, link, name):
         """Raises JamError if link is not a jam's; whether one gets in comes later, by signals."""
         f = JamFollower(self.engine, link, name)
@@ -463,8 +476,8 @@ class PlayerBarMixin:
         self.mpris.toggle.connect(self._toggle_play)
         self.mpris.pause.connect(lambda: self.following.listen(False) if self.following else e.pause())
         self.mpris.play.connect(lambda: self.following.listen(True) if self.following else e.resume())
-        self.mpris.next.connect(lambda: e.next())
-        self.mpris.previous.connect(lambda: e.previous())
+        self.mpris.next.connect(self._next)
+        self.mpris.previous.connect(self._previous)
         e.track_changed.connect(self.mpris.update_track)
         e.paused.connect(self.mpris.update_paused)
         e.stopped.connect(self.mpris.stop)
